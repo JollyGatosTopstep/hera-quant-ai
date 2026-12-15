@@ -1,0 +1,24 @@
+name: Research CI
+on:
+  push:
+    branches: [main, hera-v1.3-foundation]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Validate research configuration and tests
+        working-directory: hera-quant-ai
+        run: python bootstrap_check.py
