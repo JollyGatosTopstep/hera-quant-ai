@@ -1,0 +1,812 @@
+import { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  createChart,
+  CandlestickSeries,
+  LineSeries,
+  HistogramSeries,
+  createSeriesMarkers,
+  UTCTimestamp,
+} from "lightweight-charts";
+import {
+  ShieldCheck,
+  Network,
+  ScanLine,
+  FlaskConical,
+  Scale,
+  BriefcaseBusiness,
+  ArrowLeftRight,
+  OctagonPause,
+  Play,
+  Upload,
+  History,
+  Globe2,
+  SlidersHorizontal,
+  X,
+  ChartCandlestick,
+} from "lucide-react";
+import "./app.css";
+
+type Row = number[];
+type Rules = Record<string, number>;
+type Trade = {
+  fill_bar: string;
+  side: number;
+  qty: number;
+  entry: number | null;
+  exit: number | null;
+  pnl: number | null;
+  decision: string;
+  reason: string;
+};
+type Report = {
+  summary: {
+    trial: number;
+    mode: string;
+    status: string;
+    symbol: string;
+    strategy: string;
+    net_usd: number;
+    fills: number;
+    rejected: number;
+    bars: number;
+    holdout_start: string;
+  };
+  metrics: Rules;
+  chart: Row[];
+  journal: Trade[];
+  rules: Rules;
+};
+type Info = {
+  symbols: string[];
+  strategies: string[];
+  rules: Rules;
+  history: (Report["summary"] & { id: number; created: string })[];
+};
+const green = "#34dbb1",
+  red = "#fa7185",
+  blue = "#8195ff";
+const usd = (n: number) =>
+  n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const stamp = (n: number) =>
+  new Date(n * 1000).toISOString().slice(0, 16).replace("T", " ");
+const time = (b: Row) => b[0] as UTCTimestamp;
+const color = (b: Row) => (b[4] >= b[1] ? green : red);
+function Chart({
+  data,
+  marks,
+  vwap,
+  macd,
+  focus,
+}: {
+  data: Report;
+  marks: boolean;
+  vwap: boolean;
+  macd: boolean;
+  focus: number;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bars = data.chart;
+    if (!el.current || !bars.length) return;
+    const chart = createChart(el.current, {
+      autoSize: true,
+      layout: {
+        background: { color: "transparent" },
+        textColor: "#8795ab",
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: "#1a2535" },
+        horzLines: { color: "#1a2535" },
+      },
+      rightPriceScale: { borderVisible: false },
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: false,
+        borderVisible: false,
+      },
+    });
+    const candles = chart.addSeries(CandlestickSeries, {
+      upColor: green,
+      downColor: red,
+      wickUpColor: green,
+      wickDownColor: red,
+      borderVisible: false,
+    });
+    candles.setData(
+      bars.map((b) => ({
+        time: time(b),
+        open: b[1],
+        high: b[2],
+        low: b[3],
+        close: b[4],
+      })),
+    );
+    if (marks)
+      createSeriesMarkers(
+        candles,
+        bars
+          .filter((b) => b[9])
+          .map((b) => ({
+            time: time(b),
+            position: b[9] > 0 ? "belowBar" : "aboveBar",
+            shape: b[9] > 0 ? "arrowUp" : "arrowDown",
+            color: b[10] ? blue : "#697489",
+            size: 0.65,
+          })),
+      );
+    function line(i: number, c: string, pane = 0) {
+      const s = chart.addSeries(
+        LineSeries,
+        {
+          color: c,
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        },
+        pane,
+      );
+      s.setData(
+        bars
+          .filter((b) => b[i] != null)
+          .map((b) => ({ time: time(b), value: b[i] })),
+      );
+    }
+    if (vwap) line(6, "#e8af64");
+    const hist = chart.addSeries(
+      HistogramSeries,
+      {
+        priceScaleId: macd ? "right" : "vol",
+        lastValueVisible: false,
+        priceLineVisible: false,
+      },
+      macd ? 1 : 0,
+    );
+    if (macd) {
+      line(7, blue, 1);
+      line(8, "#e8af64", 1);
+      chart.panes()[1].setHeight(85);
+    } else
+      hist
+        .priceScale()
+        .applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+    hist.setData(
+      bars.map((b) => ({
+        time: time(b),
+        value: macd ? b[7] - b[8] : b[5],
+        color: macd ? (b[7] > b[8] ? green : red) : color(b) + "55",
+      })),
+    );
+    const ix = bars.findIndex((b) => b[0] == focus);
+    const to = ix < 0 ? bars.length + 2 : Math.min(ix + 38, bars.length + 2);
+    chart
+      .timeScale()
+      .setVisibleLogicalRange({
+        from: Math.max(-1, to - (innerWidth < 650 ? 47 : 100)),
+        to,
+      });
+    return () => chart.remove();
+  }, [data, marks, vwap, macd, focus]);
+  return <div className="plot" ref={el} />;
+}
+async function api(path: string, body?: unknown) {
+  const res = await fetch(
+    "/api/" + path,
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "X-Hera": "paper", "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  if (!res.ok) throw Error(String(res.status));
+  return res.json();
+}
+const names = [
+  "Commander",
+  "Market Scout",
+  "Quant Researcher",
+  "Strategy Validator",
+  "Portfolio Manager",
+  "Risk Officer",
+  "Paper Execution Trader",
+];
+const icons = [
+  Network,
+  ScanLine,
+  FlaskConical,
+  Scale,
+  BriefcaseBusiness,
+  ShieldCheck,
+  ArrowLeftRight,
+];
+function App() {
+  const [en, lang] = useState(localStorage.lang === "en"),
+    t = (cn: string, eng: string) => (en ? eng : cn);
+  const [info, setInfo] = useState<Info>(),
+    [data, setData] = useState<Report>(),
+    [modal, show] = useState(""),
+    [error, err] = useState(""),
+    [symbol, sym] = useState("NQ"),
+    [strategy, strat] = useState("FVG"),
+    [mode, setMode] = useState("paper"),
+    [rules, configure] = useState<Rules>({}),
+    [file, choose] = useState<File>(),
+    [start, from] = useState(""),
+    [end, to] = useState("");
+  const [status, setStatus] = useState({
+      busy: false,
+      killed: false,
+      processed: 0,
+    }),
+    [waiting, wait] = useState(false),
+    [marks, mark] = useState(true),
+    [vwap, vw] = useState(false),
+    [macd, mc] = useState(false),
+    [focus, point] = useState(0),
+    [filter, select] = useState("approved"),
+    [page, paginate] = useState(0);
+  const failure = (e: Error) => err(e.message);
+  async function view(id: number) {
+    const d = await api("report/" + id);
+    setData(d);
+    point(0);
+    paginate(0);
+    show("");
+    err("");
+  }
+  useEffect(() => {
+    api("info")
+      .then((i) => {
+        setInfo(i);
+        configure(i.rules);
+        setStatus(i);
+        if (i.history.length) return view(i.history[0].id);
+      })
+      .catch(failure);
+    const ws = new WebSocket(location.origin.replace("http", "ws") + "/ws");
+    ws.onmessage = (e) => setStatus(JSON.parse(e.data));
+    let timer: number;
+    ws.onclose = () => {
+      timer = window.setInterval(
+        () => api("info").then(setStatus).catch(failure),
+        2500,
+      );
+    };
+    return () => {
+      ws.onclose = null;
+      ws.close();
+      clearInterval(timer);
+    };
+  }, []);
+  async function run() {
+    if (!file) return;
+    wait(true);
+    err("");
+    show("");
+    try {
+      const summary = await api("run", {
+        symbol,
+        strategy,
+        mode,
+        start,
+        end,
+        rules,
+        text: await file.text(),
+        format: file.name.split(".").pop()?.toLowerCase(),
+      });
+      setInfo(await api("info"));
+      await view(summary.trial);
+    } catch (e) {
+      failure(e as Error);
+      show("run");
+    } finally {
+      wait(false);
+    }
+  }
+  const s = data?.summary,
+    m = data?.metrics,
+    r = data?.rules,
+    last = data?.chart.at(-1);
+  const rows =
+    data?.journal.filter(
+      (x) =>
+        filter === "all" ||
+        (filter === "approved") === (x.decision === "approved"),
+    ) || [];
+  const notes =
+    s && m
+      ? [
+          t("处理", "Processed") + " " + s.bars + t(" 根", " bars"),
+          s.symbol + " · 1m",
+          s.strategy + " · " + m.signals + t(" 信号", " signals"),
+          m.validated + t(" 通过", " passed"),
+          m.qty +
+            t(" 手", " contracts") +
+            " · " +
+            usd(m.cost) +
+            t("/手", " each"),
+          s.rejected + t(" 拒绝", " declined"),
+          s.fills + t(" 笔模拟", " paper fills"),
+        ]
+      : [];
+  const reasons: Record<string, string> = {
+    stop: t("止损", "Stop"),
+    close: t("收盘", "Close"),
+    frequency: t("交易次数上限", "Trade cap"),
+    daily: t("日亏损限制", "Daily loss"),
+    drawdown: t("回撤限制", "Drawdown"),
+    size: t("仓位限制", "Size"),
+    kill: t("紧急停止", "Halt"),
+  };
+  const labels: Record<string, string> = {
+    trade: t("每笔风险 $", "Trade risk $"),
+    daily: t("日亏损 $", "Daily loss $"),
+    trailing: t("追踪回撤 $", "Trailing drawdown $"),
+    contracts: t("合约上限", "Contracts"),
+    trades: t("每日笔数", "Trades/day"),
+    stop_ticks: t("止损跳数", "Stop ticks"),
+    slip_ticks: t("滑点跳数", "Slip ticks"),
+    fee: t("手续费 $", "Round trip $"),
+  };
+  const net = [0];
+  for (const x of data?.journal || [])
+    if (x.pnl !== null) net.push(net.at(-1)! + x.pnl);
+  const low = Math.min(...net),
+    high = Math.max(...net);
+  const msg =
+    error === "413"
+      ? t("文件过大", "File too large")
+      : error === "422"
+        ? t(
+            "检查 OHLCV、时区、日期与风控参数，至少需要两个交易日。",
+            "Check OHLCV, timezone, dates and rules. Include at least two sessions.",
+          )
+        : t(
+            "请求失败，请检查连接或停止状态。",
+            "Request failed. Check connection or halt status.",
+          );
+  const isRun = modal === "run";
+  return (
+    <>
+      <header>
+        <div className="wrap flex">
+          <strong className="brand">
+            <i />
+            HERA <small>QUANT AI</small>
+          </strong>
+          <span className="tag">● {t("仅模拟", "PAPER ONLY")}</span>
+          <div className="grow" />
+          <button
+            onClick={() => {
+              localStorage.lang = en ? "zh" : "en";
+              lang(!en);
+            }}
+          >
+            <Globe2 />
+            {en ? "中文" : "EN"}
+          </button>
+          <button
+            className="halt"
+            onClick={() => {
+              if (!status.killed || confirm(t("解除停止？", "Resume?")))
+                api("stop?enabled=" + !status.killed, {})
+                  .then(setStatus)
+                  .catch(failure);
+            }}
+          >
+            <OctagonPause />
+            {status.killed ? t("解除停止", "Resume") : t("紧急停止", "Halt")}
+          </button>
+        </div>
+      </header>
+      <main className="wrap">
+        <section className="flex top">
+          <div>
+            <small>WORKSPACE &nbsp; / &nbsp; V2.1</small>
+            <h1>{t("交易控制台", "Trading desk")}</h1>
+          </div>
+          <div className="grow" />
+          <button onClick={() => show("history")}>
+            <History />
+            {t("历史记录", "History")}
+          </button>
+          <button
+            className="primary"
+            disabled={waiting || status.busy}
+            onClick={() => show("run")}
+          >
+            <Play />
+            {t("新建回放", "New replay")}
+          </button>
+        </section>
+        {(status.killed || status.busy || waiting || error) && (
+          <p className="notice">
+            {status.killed
+              ? t("系统已停止", "System halted")
+              : status.busy || waiting
+                ? t("处理中", "Running") + " · " + status.processed
+                : error
+                  ? msg
+                  : ""}
+          </p>
+        )}
+        {data && s && m && r ? (
+          <>
+            <div className="flex meta">
+              #{s.trial} ·{" "}
+              {s.mode === "paper"
+                ? t("模拟交易", "Paper")
+                : t("回测", "Backtest")}{" "}
+              ·{" "}
+              {s.status === "complete"
+                ? t("已完成", "Complete")
+                : t("已停止", "Stopped")}{" "}
+              · {last && stamp(data.chart[0][0])} — {last && stamp(last[0])} UTC
+              · {t("留出集起始", "Holdout from")} {s.holdout_start}
+            </div>
+            <section className="stats">
+              {[
+                t("模拟净盈亏", "Net P&L"),
+                t("成交笔数", "Fills"),
+                t("风控拒绝", "Rejected"),
+                t("处理 K 线", "Bars processed"),
+              ].map((title, i) => (
+                <article key={title}>
+                  {title}
+                  <b style={{ color: i ? "" : s.net_usd < 0 ? red : green }}>
+                    {
+                      [
+                        usd(s.net_usd),
+                        s.fills,
+                        s.rejected,
+                        s.bars.toLocaleString(),
+                      ][i]
+                    }
+                  </b>
+                  {!i && net.length > 1 && (
+                    <svg viewBox="0 0 100 40">
+                      <polyline
+                        fill="none"
+                        stroke={s.net_usd < 0 ? red : green}
+                        strokeWidth="2"
+                        points={net
+                          .map(
+                            (v, j) =>
+                              (100 * j) / (net.length - 1) +
+                              "," +
+                              (38 - (36 * (v - low)) / (high - low || 1)),
+                          )
+                          .join(" ")}
+                      />
+                    </svg>
+                  )}
+                </article>
+              ))}
+            </section>
+            <div className="grid">
+              <article id="price">
+                <h3>
+                  <ChartCandlestick />
+                  {s.symbol} <small>1m · UTC</small>
+                  <span className="grow" />
+                  <button
+                    className={marks ? "active" : ""}
+                    onClick={() => mark(!marks)}
+                  >
+                    {s.strategy} ↕
+                  </button>
+                  <button
+                    className={vwap ? "active" : ""}
+                    onClick={() => vw(!vwap)}
+                  >
+                    VWAP
+                  </button>
+                  <button
+                    className={macd ? "active" : ""}
+                    onClick={() => mc(!macd)}
+                  >
+                    MACD
+                  </button>
+                </h3>
+                <Chart {...{ data, marks, vwap, macd, focus }} />
+                <footer>
+                  {t(
+                    "蓝色箭头为通过验证的信号，灰色为否决。",
+                    "Blue arrows passed validation. Gray signals were vetoed.",
+                  )}{" "}
+                  ·{" "}
+                  <a
+                    href="https://www.tradingview.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    TradingView Lightweight Charts™
+                  </a>
+                </footer>
+              </article>
+              <article>
+                <h3>
+                  <Network />
+                  {t("智能体决策", "Agent decisions")}
+                  <span className="grow" />
+                  <small>07</small>
+                </h3>
+                {names.map((n, i) => {
+                  const Icon = icons[i];
+                  return (
+                    <div className="agent" key={n}>
+                      <Icon />
+                      <span>
+                        {en
+                          ? n
+                          : [
+                              "总指挥",
+                              "市场侦察",
+                              "量化研究",
+                              "策略验证",
+                              "组合管理",
+                              "风险控制",
+                              "模拟执行",
+                            ][i]}
+                      </span>
+                      <small>{notes[i]}</small>
+                    </div>
+                  );
+                })}
+              </article>
+              <article>
+                <h3>
+                  <ArrowLeftRight />
+                  {t("交易日志", "Journal")}
+                  <span className="grow" />
+                  <select
+                    value={filter}
+                    onChange={(e) => {
+                      select(e.target.value);
+                      paginate(0);
+                    }}
+                  >
+                    <option value="approved">{t("成交", "Fills")}</option>
+                    <option value="other">{t("拒绝", "Rejected")}</option>
+                    <option value="all">{t("全部", "All")}</option>
+                  </select>
+                </h3>
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "UTC",
+                          t("方向", "Side"),
+                          t("手数", "Qty"),
+                          t("入场", "Entry"),
+                          t("出场", "Exit"),
+                          t("原因", "Reason"),
+                          t("盈亏", "P&L"),
+                        ].map((x) => (
+                          <th key={x}>{x}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.slice(page, page + 8).map((x) => (
+                        <tr
+                          key={x.fill_bar}
+                          onClick={() => {
+                            point(Date.parse(x.fill_bar) / 1000);
+                            document
+                              .getElementById("price")
+                              ?.scrollIntoView({ behavior: "smooth" });
+                          }}
+                        >
+                          <td>{x.fill_bar.slice(5, 16).replace("T", " ")}</td>
+                          <td style={{ color: x.side > 0 ? green : red }}>
+                            {x.side > 0 ? t("多", "Long") : t("空", "Short")}
+                          </td>
+                          <td>{x.qty}</td>
+                          <td>{x.entry ?? "—"}</td>
+                          <td>{x.exit ?? "—"}</td>
+                          <td>{reasons[x.reason || x.decision]}</td>
+                          <td style={{ color: (x.pnl ?? 0) < 0 ? red : green }}>
+                            {x.pnl === null ? "—" : usd(x.pnl)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <footer className="flex">
+                  {rows.length
+                    ? t("点击交易定位 K 线", "Select a trade to locate its bar")
+                    : t("无记录", "No records")}
+                  <span className="grow" />
+                  <button disabled={!page} onClick={() => paginate(page - 8)}>
+                    ‹
+                  </button>
+                  {page / 8 + 1} / {Math.ceil(rows.length / 8) || 1}
+                  <button
+                    disabled={page + 8 >= rows.length}
+                    onClick={() => paginate(page + 8)}
+                  >
+                    ›
+                  </button>
+                </footer>
+              </article>
+              <article>
+                <h3>
+                  <ShieldCheck />
+                  {t("风控监测", "Risk monitor")}
+                </h3>
+                {[
+                  t("末交易日亏损", "Final session loss"),
+                  t("距追踪底线的剩余额度", "Trailing cushion"),
+                  t("单笔计划风险", "Planned trade risk"),
+                ].map((title, i) => {
+                  const n = [
+                      Math.max(0, -m.today),
+                      r.trailing - m.drawdown,
+                      m.qty * m.cost,
+                    ][i],
+                    cap = [r.daily, r.trailing, r.trade][i];
+                  return (
+                    <div className="risk" key={title}>
+                      {title}
+                      <b>
+                        {usd(n)} / {usd(cap)}
+                      </b>
+                      <progress max={cap} value={Math.max(0, n)} />
+                    </div>
+                  );
+                })}
+                <footer>
+                  {t(
+                    "自定义 Topstep 风格规则 · 每次回放独立计账",
+                    "Custom Topstep-style limits · fresh account per replay",
+                  )}
+                </footer>
+              </article>
+            </div>
+          </>
+        ) : (
+          <article className="empty">
+            <ChartCandlestick />
+            <h2>{t("导入历史行情", "Import historical prices")}</h2>
+            <p>
+              {t(
+                "上传至少两个交易日的 1 分钟 CSV 或 JSONL。",
+                "Upload at least two sessions of one-minute CSV or JSONL.",
+              )}
+            </p>
+            <button
+              className="primary"
+              disabled={waiting || status.busy}
+              onClick={() => show("run")}
+            >
+              <Upload />
+              {t("选择数据", "Choose data")}
+            </button>
+          </article>
+        )}
+      </main>
+      {modal && (
+        <div className="overlay">
+          <article className="modal">
+            <h3>
+              {isRun ? <SlidersHorizontal /> : <History />}
+              {isRun ? t("新建回放", "New replay") : t("历史记录", "History")}
+              <span className="grow" />
+              <button onClick={() => show("")}>
+                <X />
+              </button>
+            </h3>
+            {isRun ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run();
+                }}
+              >
+                <label className="upload">
+                  <Upload />
+                  {file?.name ||
+                    t("选择 1 分钟 CSV / JSONL", "Choose 1m CSV / JSONL")}
+                  <input
+                    type="file"
+                    accept=".csv,.jsonl"
+                    hidden
+                    onChange={(e) => choose(e.target.files?.[0])}
+                  />
+                </label>
+                <p>
+                  timestamp, open, high, low, close, volume · ISO 8601 + UTC
+                  offset
+                </p>
+                <div className="fields">
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value)}
+                  >
+                    <option value="paper">{t("模拟交易", "Paper")}</option>
+                    <option value="backtest">{t("回测", "Backtest")}</option>
+                  </select>
+                  <select value={symbol} onChange={(e) => sym(e.target.value)}>
+                    {info?.symbols.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={strategy}
+                    onChange={(e) => strat(e.target.value)}
+                  >
+                    {info?.strategies.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </div>
+                <p>
+                  {t(
+                    "可选交易日范围 · 保留最后 30%",
+                    "Optional session range · final 30% reserved",
+                  )}
+                </p>
+                <div className="fields">
+                  <input
+                    type="date"
+                    value={start}
+                    onChange={(e) => from(e.target.value)}
+                  />
+                  <input
+                    type="date"
+                    value={end}
+                    onChange={(e) => to(e.target.value)}
+                  />
+                </div>
+                <div className="fields">
+                  {Object.keys(rules).map((k) => (
+                    <label key={k}>
+                      {labels[k]}
+                      <input
+                        type="number"
+                        required
+                        min={k === "fee" ? 0.01 : 1}
+                        step={k === "fee" ? 0.01 : 1}
+                        value={rules[k] || ""}
+                        onChange={(e) =>
+                          configure({ ...rules, [k]: +e.target.value })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                {error && <p className="notice">{msg}</p>}
+                <button
+                  className="primary"
+                  disabled={!file || waiting || status.busy || status.killed}
+                >
+                  <Play />
+                  {waiting
+                    ? t("处理中", "Processing")
+                    : t("开始回放", "Start replay")}
+                </button>
+              </form>
+            ) : (
+              <div className="list">
+                {!info?.history.length && t("暂无记录", "No runs")}
+                {info?.history.map((x) => (
+                  <button key={x.id} onClick={() => view(x.id).catch(failure)}>
+                    #{x.id} · {x.symbol} · {x.strategy} · {x.mode} · {x.created}{" "}
+                    UTC
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

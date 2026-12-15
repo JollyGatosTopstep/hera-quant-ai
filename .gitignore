@@ -227,3 +227,5 @@ STOP
 /data/
 *.jsonl
 *.csv
+
+node_modules/

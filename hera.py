@@ -215,7 +215,7 @@ class Commander:
   CREATE TABLE IF NOT EXISTS journal(trial, signal_time, fill_bar, side, qty, decision, entry, exit, reason, pnl);
   """)
 
-    def run(self, bars, symbol, strategy, r, mode):
+    def run(self, bars, symbol, strategy, r, mode, observe=None, start="", end=""):
         if mode not in ("paper", "backtest") or strategy not in STRATEGIES:
             raise ValueError("Unsupported mode or strategy")
         tick, point = CONTRACTS[symbol]
@@ -223,6 +223,16 @@ class Commander:
         if len(days) < 2:
             raise ValueError("Need multiple sessions for holdout")
         split = days[len(days) * 7 // 10]
+        if start or end:
+            bars = [
+                b
+                for b in bars
+                if b.day < split
+                and (not start or str(b.day) >= start)
+                and (not end or str(b.day) <= end)
+            ]
+            if not bars:
+                raise ValueError("No development sessions in date range")
         trial = self.db.execute(
             "INSERT INTO trials(mode,symbol,strategy,rules,status) VALUES(?,?,?,?, 'started')",
             (mode, symbol, strategy, json.dumps(asdict(r))),
@@ -275,7 +285,10 @@ class Commander:
                 if decision == "kill":
                     status = "killed"
                     break
-            pending = validator.validate(research.signals(scout, b), strategy)
+            signals = research.signals(scout, b)
+            pending = validator.validate(signals, strategy)
+            if observe:
+                observe(b, signals, pending, scout, research, risk, qty, cost)
             prev = b
             processed += 1
         self.db.execute("UPDATE trials SET status=? WHERE id=?", (status, trial))

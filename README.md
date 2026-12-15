@@ -1,5 +1,22 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
+## V2.1 交易控制台 / Trading desk
+
+本地运行 `./setup-web.sh`，打开 http://127.0.0.1:3000 。选择「新建回放」，上传单品种、至少两个交易日的 1 分钟 CSV 或 JSONL，选择模拟交易或回测，核对品种、策略和风控参数。日期按纽约交易日筛选，图表为 UTC。点击日志中的交易可定位到相应 K 线。紧急停止会创建 STOP，解除后需重新开始回放。
+
+Run `./setup-web.sh` with Python 3.11+, Node 24 and npm. Open http://127.0.0.1:3000 and select **New replay**. Upload a single instrument using the format below. The JSON request including the file must fit in 12 MiB. Select the matching root manually when symbol is absent. The optional date range uses New York trading dates after reserving the holdout. Charts display UTC. Select journal rows to locate fills. Arrows are strategy signals before risk and time filters. Agent counts describe the selected replay. WebSocket updates track processing and halt state. No market feed or brokerage connection.
+
+For Docker use
+
+```sh
+docker build -f Dockerfile.web -t hera-web .
+docker run --rm -p 127.0.0.1:3000:3000 -v hera-state:/state hera-web
+```
+
+Single user, one server worker. Use localhost or an authenticated private proxy only. The service has no built-in accounts. Anyone with access can read reports, run simulations and toggle STOP. SQLite retains development bars and decisions for web runs. The history menu shows the latest 50 web runs. Raw uploads are temporary. Keep the database private and check your data license. Each run resets account risk. Use the same complete source file to preserve the session split.
+
+Charts use [TradingView Lightweight Charts™](https://www.tradingview.com/) under Apache 2.0.
+
 
 ## V2.0 Multi-Agent System
 

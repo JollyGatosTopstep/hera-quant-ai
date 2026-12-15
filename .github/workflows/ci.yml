@@ -14,3 +14,11 @@ jobs:
           python-version: '3.12'
       - run: ./setup-cloud.sh
       - run: docker build -t hera . && docker run --network none hera --help
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci && npm run build
+      - run: .venv/bin/python -m pip install -r requirements-web.txt
+      - run: .venv/bin/python -m unittest discover -s web -v
+      - run: docker build -f Dockerfile.web -t hera-web .
+      - run: docker run --network none hera-web python -c "import dashboard; dashboard.info()"
