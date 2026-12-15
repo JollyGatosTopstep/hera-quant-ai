@@ -1,0 +1,320 @@
+"""Offline, single-contract research desk."""
+
+import argparse
+import csv
+import json
+import math
+import os
+import sqlite3
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+CONTRACTS = {
+    "NQ": (0.25, 20),
+    "MNQ": (0.25, 2),
+    "ES": (0.25, 50),
+    "MES": (0.25, 5),
+    "GC": (0.1, 100),
+    "MGC": (0.1, 10),
+    "YM": (1, 5),
+    "MYM": (1, 0.5),
+}
+STRATEGIES = ["FVG", "IFVG", "MSS", "BOS", "OTE", "AsiaSweep", "VWAP", "MACD"]
+
+
+@dataclass(frozen=True)
+class Bar:
+    t: datetime
+    o: float
+    h: float
+    l: float
+    c: float
+    v: float
+
+    @property
+    def day(self):
+        local = self.t.astimezone(ET)
+        return local.date() + timedelta(days=int(local.hour >= 18))
+
+
+def load(path, symbol):
+    with path.open() as f:
+        rows = csv.DictReader(f) if path.suffix == ".csv" else map(json.loads, f)
+        bars = []
+        for r in rows:
+            t = datetime.fromisoformat(r["timestamp"])
+            if (
+                t.tzinfo is None
+                or t.second
+                or t.microsecond
+                or r.get("symbol", symbol) != symbol
+            ):
+                raise ValueError("Expected aware minute and matching symbol")
+            b = Bar(
+                t.astimezone(UTC),
+                *(float(r[k]) for k in ("open", "high", "low", "close", "volume")),
+            )
+            if not all(map(math.isfinite, (b.o, b.h, b.l, b.c, b.v))) or not (
+                0 < b.l <= min(b.o, b.c) <= max(b.o, b.c) <= b.h and b.v >= 0
+            ):
+                raise ValueError("Invalid OHLCV")
+            if bars and b.t <= bars[-1].t:
+                raise ValueError("Non-increasing time")
+            bars.append(b)
+    return bars
+
+
+class MarketScout:
+    def __init__(self):
+        self.history = []
+        self.volume = self.value = 0
+        self.asia = []
+
+    def observe(self, b):
+        self.volume += b.v
+        self.value += b.v * (b.h + b.l + b.c) / 3
+        if b.t.astimezone(ET).hour >= 20:
+            self.asia.append(b)
+        self.history = (self.history + [b])[-21:]
+        return self.value / self.volume if self.volume else None
+
+
+class QuantResearcher:
+    def __init__(self):
+        self.ema = {}
+        self.trend = 0
+        self.gap = None
+        self.count = 0
+
+    def smooth(self, n, x):
+        old = self.ema.get(n, x)
+        self.ema[n] = old + 2 * (x - old) / (n + 1)
+        return self.ema[n]
+
+    def signals(self, scout, b):
+        vwap = scout.observe(b)
+        past = scout.history[:-1]
+        self.count += 1
+        macd = self.smooth(14, b.c) - self.smooth(53, b.c)
+        signal = self.smooth(5, macd)
+        out = {
+            "MACD": (macd > signal) - (macd < signal) if self.count >= 57 else 0,
+            "VWAP": (b.c > vwap) - (b.c < vwap) if vwap else 0,
+        }
+        if self.gap:
+            side, edge = self.gap
+            if side * (b.c - edge) < 0:
+                out["IFVG"] = -side
+                self.gap = None
+        if len(past) >= 2:
+            a = past[-2]
+            if b.l > a.h or b.h < a.l:
+                self.gap = (1, a.h) if b.l > a.h else (-1, a.l)
+                out["FVG"] = self.gap[0]
+        if len(past) == 20:
+            hi = max(x.h for x in past)
+            lo = min(x.l for x in past)
+            direction = (b.c > hi) - (b.c < lo)
+            if direction:
+                out["MSS" if self.trend == -direction else "BOS"] = direction
+                self.trend = direction
+            elif hi > lo and self.trend:
+                depth = (hi - b.c if self.trend > 0 else b.c - lo) / (hi - lo)
+                if 0.62 <= depth <= 0.79:
+                    out["OTE"] = self.trend
+        if len(scout.asia) == 240 and b.t.astimezone(ET).hour < 12:
+            hi = max(x.h for x in scout.asia)
+            lo = min(x.l for x in scout.asia)
+            if lo < b.c < hi:
+                out["AsiaSweep"] = (b.l < lo) - (b.h > hi)
+        return out
+
+
+class StrategyValidator:
+    def validate(self, signals, strategy):
+        side = signals.get(strategy, 0)
+        return side if side in (-1, 1) and signals["MACD"] != -side else 0
+
+
+@dataclass(frozen=True)
+class Rules:
+    trade: int = 200
+    daily: int = 500
+    trailing: int = 1000
+    contracts: int = 1
+    trades: int = 5
+    stop_ticks: int = 12
+    slip_ticks: int = 2
+    fee: float = 5
+
+    def __post_init__(self):
+        for k, v in asdict(self).items():
+            if (
+                type(v) not in ((int, float) if k == "fee" else (int,))
+                or not math.isfinite(v)
+                or v <= 0
+            ):
+                raise ValueError(k)
+
+
+class PortfolioManager:
+    def size(self, r, tick, point):
+        cost = (r.stop_ticks + 2 * r.slip_ticks) * tick * point + r.fee
+        return min(r.contracts, int(r.trade // cost)), cost
+
+
+class RiskOfficer:
+    def __init__(self, r, kill):
+        self.r, self.kill = r, kill
+        self.net = self.high = 0
+        self.reset()
+
+    def reset(self):
+        self.high = max(self.high, self.net)
+        self.today = self.count = 0
+
+    def approve(self, qty, cost):
+        r = self.r
+        if self.kill.exists():
+            return "kill"
+        if not 0 < qty <= r.contracts or not 0 < qty * cost <= r.trade:
+            return "size"
+        if self.count >= r.trades:
+            return "frequency"
+        if self.today - qty * cost < -r.daily:
+            return "daily"
+        if self.net - qty * cost <= self.high - r.trailing:
+            return "drawdown"
+        return "approved"
+
+    def settle(self, pnl):
+        self.net = round(self.net + pnl, 2)
+        self.today = round(self.today + pnl, 2)
+        self.count += 1
+
+
+class PaperExecutionTrader:
+    def execute(self, b, side, qty, tick, point, r):
+        slip = side * r.slip_ticks * tick
+        entry = b.o + slip
+        stop = b.o - side * r.stop_ticks * tick
+        hit = b.l <= stop if side > 0 else b.h >= stop
+        exit_price = (stop if hit else b.c) - slip
+        pnl = round(qty * (side * (exit_price - entry) * point - r.fee), 2)
+        return entry, exit_price, "stop" if hit else "close", pnl
+
+
+class Commander:
+    def __init__(self, db, kill):
+        self.db, self.kill = db, kill
+        db.executescript("""
+  CREATE TABLE IF NOT EXISTS trials(id INTEGER PRIMARY KEY, created DEFAULT CURRENT_TIMESTAMP, mode, symbol, strategy, rules, status);
+  CREATE TABLE IF NOT EXISTS journal(trial, signal_time, fill_bar, side, qty, decision, entry, exit, reason, pnl);
+  """)
+
+    def run(self, bars, symbol, strategy, r, mode):
+        if mode not in ("paper", "backtest") or strategy not in STRATEGIES:
+            raise ValueError("Unsupported mode or strategy")
+        tick, point = CONTRACTS[symbol]
+        days = sorted({b.day for b in bars})
+        if len(days) < 2:
+            raise ValueError("Need multiple sessions for holdout")
+        split = days[len(days) * 7 // 10]
+        trial = self.db.execute(
+            "INSERT INTO trials(mode,symbol,strategy,rules,status) VALUES(?,?,?,?, 'started')",
+            (mode, symbol, strategy, json.dumps(asdict(r))),
+        ).lastrowid
+        self.db.commit()
+        risk = RiskOfficer(r, self.kill)
+        qty, cost = PortfolioManager().size(r, tick, point)
+        validator = StrategyValidator()
+        trader = PaperExecutionTrader()
+        prev = None
+        pending = processed = fills = rejected = 0
+        status = "complete"
+        for b in bars:
+            if b.day >= split:
+                break
+            if self.kill.exists():
+                status = "killed"
+                break
+            if not prev or prev.day != b.day:
+                risk.reset()
+            if not prev or prev.day != b.day or b.t - prev.t != timedelta(minutes=1):
+                scout, research = MarketScout(), QuantResearcher()
+                pending = 0
+            local = b.t.astimezone(ET)
+            if (
+                pending
+                and local.weekday() < 5
+                and 9 * 60 + 30 <= local.hour * 60 + local.minute < 16 * 60
+            ):
+                decision = risk.approve(qty, cost)
+                result = (None,) * 4
+                if decision == "approved":
+                    result = trader.execute(b, pending, qty, tick, point, r)
+                    risk.settle(result[-1])
+                    fills += 1
+                else:
+                    rejected += 1
+                self.db.execute(
+                    "INSERT INTO journal VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        trial,
+                        prev.t.isoformat(),
+                        b.t.isoformat(),
+                        pending,
+                        qty,
+                        decision,
+                        *result,
+                    ),
+                )
+                if decision == "kill":
+                    status = "killed"
+                    break
+            pending = validator.validate(research.signals(scout, b), strategy)
+            prev = b
+            processed += 1
+        self.db.execute("UPDATE trials SET status=? WHERE id=?", (status, trial))
+        self.db.commit()
+        return {
+            "trial": trial,
+            "status": status,
+            "mode": mode,
+            "symbol": symbol,
+            "strategy": strategy,
+            "holdout_start": str(split),
+            "bars": processed,
+            "fills": fills,
+            "rejected": rejected,
+            "net_usd": risk.net,
+        }
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("mode", choices=["paper", "backtest"])
+    p.add_argument("file", type=Path)
+    p.add_argument("symbol", choices=CONTRACTS)
+    p.add_argument("--strategy", choices=STRATEGIES, default="FVG")
+    p.add_argument("--rules", type=Path)
+    a = p.parse_args()
+    r = Rules(**json.loads(a.rules.read_text())) if a.rules else Rules()
+    db = sqlite3.connect(os.getenv("HERA_DB", "hera.sqlite"))
+    try:
+        print(
+            json.dumps(
+                Commander(db, Path(os.getenv("HERA_KILL", "STOP"))).run(
+                    load(a.file, a.symbol), a.symbol, a.strategy, r, a.mode
+                )
+            )
+        )
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

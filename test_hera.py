@@ -1,0 +1,94 @@
+import sqlite3
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import hera as h
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.kill = Path(temp.name) / "STOP"
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.desk = h.Commander(self.db, self.kill)
+        self.rules = h.Rules()
+        self.risk = h.RiskOfficer(self.rules, self.kill)
+
+    def test_invalid_limits(self):
+        for v in [False, 0, -1, float("nan"), float("inf")]:
+            with self.assertRaises(ValueError):
+                h.Rules(fee=v)
+
+    def test_daily(self):
+        self.risk.settle(-450)
+        self.assertEqual(self.risk.approve(1, 85), "daily")
+        self.risk.reset()
+        self.assertEqual(self.risk.approve(1, 85), "approved")
+
+    def test_trailing(self):
+        self.risk.settle(300)
+        self.risk.reset()
+        self.risk.settle(-920)
+        self.risk.reset()
+        self.assertEqual(self.risk.approve(1, 85), "drawdown")
+
+    def test_limits(self):
+        for qty, cost in [(0, 85), (2, 85), (1, 201)]:
+            self.assertEqual(self.risk.approve(qty, cost), "size")
+        for _ in range(5):
+            self.risk.settle(1)
+        self.assertEqual(self.risk.approve(1, 85), "frequency")
+
+    def test_kill(self):
+        self.kill.touch()
+        self.assertEqual(self.risk.approve(1, 85), "kill")
+
+    def test_contracts(self):
+        for symbol, expected in zip(
+            ["NQ", "MNQ", "ES", "MES", "GC", "MGC", "YM", "MYM"],
+            [85, 13, 205, 25, 165, 21, 85, 13],
+        ):
+            qty, cost = h.PortfolioManager().size(self.rules, *h.CONTRACTS[symbol])
+            self.assertEqual(cost, expected)
+            self.assertEqual(qty, int(cost <= 200))
+
+    def test_no_live(self):
+        with self.assertRaises(ValueError):
+            self.desk.run([], "NQ", "FVG", self.rules, "live")
+
+    def test_macd_veto(self):
+        self.assertEqual(
+            h.StrategyValidator().validate({"FVG": 1, "MACD": -1}, "FVG"), 0
+        )
+
+    def test_naive_time(self):
+        self.kill.write_text("timestamp\n2024-01-01T00:00\n")
+        csv = self.kill.with_suffix(".csv")
+        self.kill.rename(csv)
+        with self.assertRaises(ValueError):
+            h.load(csv, "NQ")
+
+    @patch.object(
+        h.PaperExecutionTrader, "execute", return_value=(None, None, "mock", 0)
+    )
+    @patch.object(h.QuantResearcher, "signals", return_value={"FVG": 1, "MACD": 0})
+    def test_sequence(self, signals, execute):
+        # Clock tokens only. No quotes or market outcomes.
+        start = datetime(2024, 1, 2, 15, tzinfo=UTC)
+        tokens = [
+            h.Bar(start + timedelta(minutes=i), *[None] * 5) for i in (0, 1, 3, 1440)
+        ]
+        report = self.desk.run(tokens, "NQ", "FVG", self.rules, "backtest")
+        self.assertEqual(report["bars"], 3)
+        self.assertEqual(signals.call_count, 3)
+        execute.assert_called_once()
+        self.assertIs(execute.call_args.args[0], tokens[1])
+        self.assertEqual(
+            self.db.execute("select signal_time,fill_bar from journal").fetchone(),
+            tuple(b.t.isoformat() for b in tokens[:2]),
+        )
