@@ -149,9 +149,15 @@ class Rules:
     stop_ticks: int = 12
     slip_ticks: int = 2
     fee: float = 5
+    target_usd: int | None = None
+    trail_usd: int | None = None
 
     def __post_init__(self):
+        if (self.target_usd is None) != (self.trail_usd is None):
+            raise ValueError("Both target and trail required")
         for k, v in asdict(self).items():
+            if k in ("target_usd", "trail_usd") and v is None:
+                continue
             if (
                 type(v) not in ((int, float) if k == "fee" else (int,))
                 or not math.isfinite(v)
@@ -160,8 +166,84 @@ class Rules:
                 raise ValueError(k)
 
 
+def default_rules(symbol):
+    if symbol == "MNQ":
+        return Rules(contracts=3, trade=300, target_usd=1520, trail_usd=300)
+    return Rules()
+
+
+@dataclass
+class Bracket:
+    side: int
+    entry: float
+    stop: float
+    target: float
+    distance: float
+    slip: float
+    qty: int
+    point: float
+    fee: float
+    reason: str = "stop"
+
+    @staticmethod
+    def offsets(r, tick, point):
+        step = r.contracts * tick * point
+        costs = r.contracts * r.fee + 2 * r.slip_ticks * step
+        loss = math.floor((r.trade - costs) / step)
+        gain = math.ceil((r.target_usd + costs) / step)
+        trail = math.floor(r.trail_usd / step)
+        if min(loss, trail) < 1:
+            raise ValueError("Risk too small for costs and tick size")
+        return loss * tick, gain * tick, trail * tick
+
+    @classmethod
+    def open(cls, price, side, r, tick, point):
+        loss, gain, distance = cls.offsets(r, tick, point)
+        slip = side * r.slip_ticks * tick
+        return cls(
+            side,
+            price + slip,
+            price - side * min(loss, distance),
+            price + side * gain,
+            distance,
+            slip,
+            r.contracts,
+            point,
+            r.fee,
+        )
+
+    def close(self, price, reason):
+        exit_price = price - self.slip
+        pnl = self.qty * (self.side * (exit_price - self.entry) * self.point - self.fee)
+        return self.entry, exit_price, reason, round(pnl, 2)
+
+    def advance(self, b, session_end=False):
+        side = self.side
+        best, worst = (b.h, b.l) if side > 0 else (b.l, b.h)
+        if side * (b.o - self.stop) <= 0:
+            return self.close(b.o, self.reason)
+        if side * (b.o - self.target) >= 0:
+            return self.close(self.target, "target")
+        if side * (worst - self.stop) <= 0:
+            return self.close(self.stop, self.reason)
+        if side * (best - self.target) >= 0:
+            return self.close(self.target, "target")
+        if session_end:
+            return self.close(b.c, "session")
+        # This bar's favorable extreme can tighten only the next bar's stop.
+        candidate = best - side * self.distance
+        if side * (candidate - self.stop) > 0:
+            self.stop = candidate
+            self.reason = "trail"
+
+
 class PortfolioManager:
     def size(self, r, tick, point):
+        if r.target_usd:
+            loss, _, distance = Bracket.offsets(r, tick, point)
+            return r.contracts, (
+                min(loss, distance) + 2 * r.slip_ticks * tick
+            ) * point + r.fee
         cost = (r.stop_ticks + 2 * r.slip_ticks) * tick * point + r.fee
         return min(r.contracts, int(r.trade // cost)), cost
 
@@ -242,6 +324,17 @@ class Commander:
         qty, cost = PortfolioManager().size(r, tick, point)
         validator = StrategyValidator()
         trader = PaperExecutionTrader()
+        position = None
+
+        def settle(result):
+            nonlocal position, fills
+            risk.settle(result[-1])
+            self.db.execute(
+                "INSERT INTO journal VALUES(?,?,?,?,?,?,?,?,?,?)", order + result
+            )
+            position = None
+            fills += 1
+
         prev = None
         pending = processed = fills = rejected = 0
         status = "complete"
@@ -251,49 +344,60 @@ class Commander:
             if self.kill.exists():
                 status = "killed"
                 break
-            if not prev or prev.day != b.day:
-                risk.reset()
-            if not prev or prev.day != b.day or b.t - prev.t != timedelta(minutes=1):
+            local = b.t.astimezone(ET)
+            gap = not prev or prev.day != b.day or b.t - prev.t != timedelta(minutes=1)
+            if gap:
+                if position:
+                    settle(position.close(b.o, "gap"))
                 scout, research = MarketScout(), QuantResearcher()
                 pending = 0
-            local = b.t.astimezone(ET)
+            if not prev or prev.day != b.day:
+                risk.reset()
             if (
-                pending
+                not position
+                and pending
                 and local.weekday() < 5
-                and 9 * 60 + 30 <= local.hour * 60 + local.minute < 16 * 60
+                and 570 <= local.hour * 60 + local.minute < 960
             ):
                 decision = risk.approve(qty, cost)
-                result = (None,) * 4
-                if decision == "approved":
-                    result = trader.execute(b, pending, qty, tick, point, r)
-                    risk.settle(result[-1])
-                    fills += 1
-                else:
-                    rejected += 1
-                self.db.execute(
-                    "INSERT INTO journal VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        trial,
-                        prev.t.isoformat(),
-                        b.t.isoformat(),
-                        pending,
-                        qty,
-                        decision,
-                        *result,
-                    ),
+                order = (
+                    trial,
+                    prev.t.isoformat(),
+                    b.t.isoformat(),
+                    pending,
+                    qty,
+                    decision,
                 )
-                if decision == "kill":
-                    status = "killed"
-                    break
+                if decision != "approved":
+                    rejected += 1
+                    self.db.execute(
+                        "INSERT INTO journal VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        order + (None,) * 4,
+                    )
+                    if decision == "kill":
+                        status = "killed"
+                        break
+                elif r.target_usd:
+                    position = Bracket.open(b.o, pending, r, tick, point)
+                else:
+                    settle(trader.execute(b, pending, qty, tick, point, r))
+            if position:
+                result = position.advance(b, local.hour == 15 and local.minute == 59)
+                if result:
+                    settle(result)
             signals = research.signals(scout, b)
             pending = validator.validate(signals, strategy)
             if observe:
                 observe(b, signals, pending, scout, research, risk, qty, cost)
             prev = b
             processed += 1
+        if position:
+            settle(position.close(prev.c, "kill" if status == "killed" else "end"))
         self.db.execute("UPDATE trials SET status=? WHERE id=?", (status, trial))
         self.db.commit()
         return {
+            "today": risk.today,
+            "drawdown": round(risk.high - risk.net, 2),
             "trial": trial,
             "status": status,
             "mode": mode,
@@ -315,7 +419,7 @@ def main():
     p.add_argument("--strategy", choices=STRATEGIES, default="FVG")
     p.add_argument("--rules", type=Path)
     a = p.parse_args()
-    r = Rules(**json.loads(a.rules.read_text())) if a.rules else Rules()
+    r = Rules(**json.loads(a.rules.read_text())) if a.rules else default_rules(a.symbol)
     db = sqlite3.connect(os.getenv("HERA_DB", "hera.sqlite"))
     try:
         print(

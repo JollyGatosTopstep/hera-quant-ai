@@ -14,7 +14,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from hera import CONTRACTS, STRATEGIES, Commander, Rules, load
+from dataclasses import asdict
+from hera import default_rules, CONTRACTS, STRATEGIES, Commander, Rules, load
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 db_path = os.getenv("HERA_DB", "hera.sqlite")
@@ -47,6 +48,11 @@ def info():
             **state(),
             history=[dict(row) for row in history],
             symbols=list(CONTRACTS),
+            mnq={
+                k: v
+                for k, v in asdict(default_rules("MNQ")).items()
+                if k != "stop_ticks"
+            },
             strategies=STRATEGIES,
             rules=json.loads(Path("rules.json").read_text()),
         )
@@ -158,6 +164,7 @@ def replay(data):
         summary = Commander(db, kill).run(
             bars, symbol, strategy, rules, mode, record, start, end
         )
+        metrics.update(today=summary["today"], drawdown=summary["drawdown"])
         payload = {
             "summary": summary,
             "chart": chart,

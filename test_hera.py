@@ -92,3 +92,43 @@ class Tests(unittest.TestCase):
             self.db.execute("select signal_time,fill_bar from journal").fetchone(),
             tuple(b.t.isoformat() for b in tokens[:2]),
         )
+
+
+class MNQTests(unittest.TestCase):
+    def test_offsets(self):
+        r = h.default_rules("MNQ")
+        self.assertEqual(h.PortfolioManager().size(r, *h.CONTRACTS["MNQ"]), (3, 100))
+        self.assertEqual(h.Bracket.offsets(r, *h.CONTRACTS["MNQ"]), (46.5, 257, 50))
+        self.assertIsNone(h.default_rules("NQ").target_usd)
+
+    def test_order_math(self):
+        # Relative tick offsets only, no historical quotes.
+        from types import SimpleNamespace
+
+        for side in (1, -1):
+
+            def position():
+                return h.Bracket.open(0, side, h.default_rules("MNQ"), 0.25, 2)
+
+            def movement(a, b, opening=0):
+                return SimpleNamespace(
+                    o=opening * side,
+                    l=min(a * side, b * side),
+                    h=max(a * side, b * side),
+                )
+
+            self.assertEqual(position().advance(movement(-47, 258))[2:], ("stop", -300))
+            self.assertEqual(position().advance(movement(0, 257))[2:], ("target", 1521))
+            self.assertEqual(
+                position().advance(movement(-60, -52, -55))[2:], ("stop", -351)
+            )
+            pos = position()
+            self.assertIsNone(pos.advance(movement(-10, 60)))
+            self.assertEqual(pos.stop, 10 * side)
+            self.assertEqual(pos.advance(movement(9, 30, 20))[2:], ("trail", 39))
+
+    def test_reject_insufficient_budget(self):
+        with self.assertRaises(ValueError):
+            h.PortfolioManager().size(
+                h.Rules(trade=1, target_usd=1520, trail_usd=300), 0.25, 2
+            )

@@ -58,6 +58,7 @@ type Report = {
   rules: Rules;
 };
 type Info = {
+  mnq: Rules;
   symbols: string[];
   strategies: string[];
   rules: Rules;
@@ -180,12 +181,10 @@ function Chart({
     );
     const ix = bars.findIndex((b) => b[0] == focus);
     const to = ix < 0 ? bars.length + 2 : Math.min(ix + 38, bars.length + 2);
-    chart
-      .timeScale()
-      .setVisibleLogicalRange({
-        from: Math.max(-1, to - (innerWidth < 650 ? 47 : 100)),
-        to,
-      });
+    chart.timeScale().setVisibleLogicalRange({
+      from: Math.max(-1, to - (innerWidth < 650 ? 47 : 100)),
+      to,
+    });
     return () => chart.remove();
   }, [data, marks, vwap, macd, focus]);
   return <div className="plot" ref={el} />;
@@ -229,7 +228,7 @@ function App() {
     [data, setData] = useState<Report>(),
     [modal, show] = useState(""),
     [error, err] = useState(""),
-    [symbol, sym] = useState("NQ"),
+    [symbol, sym] = useState("MNQ"),
     [strategy, strat] = useState("FVG"),
     [mode, setMode] = useState("paper"),
     [rules, configure] = useState<Rules>({}),
@@ -261,7 +260,7 @@ function App() {
     api("info")
       .then((i) => {
         setInfo(i);
-        configure(i.rules);
+        configure(i.mnq);
         setStatus(i);
         if (i.history.length) return view(i.history[0].id);
       })
@@ -333,6 +332,11 @@ function App() {
         ]
       : [];
   const reasons: Record<string, string> = {
+    target: t("止盈", "Take profit"),
+    trail: t("移动止损", "Trailing stop"),
+    session: t("日内平仓", "Session end"),
+    gap: t("行情缺口", "Data gap"),
+    end: t("回放结束", "Replay end"),
     stop: t("止损", "Stop"),
     close: t("收盘", "Close"),
     frequency: t("交易次数上限", "Trade cap"),
@@ -342,14 +346,22 @@ function App() {
     kill: t("紧急停止", "Halt"),
   };
   const labels: Record<string, string> = {
-    trade: t("每笔风险 $", "Trade risk $"),
+    target_usd: t("止盈 TP $", "Take profit $"),
+    trail_usd: t("移动止损 $", "Trailing stop $"),
+    trade:
+      symbol === "MNQ"
+        ? t("止损 SL $", "Stop loss $")
+        : t("每笔风险 $", "Trade risk $"),
     daily: t("日亏损 $", "Daily loss $"),
-    trailing: t("追踪回撤 $", "Trailing drawdown $"),
-    contracts: t("合约上限", "Contracts"),
+    trailing: t("账户追踪回撤 $", "Trailing drawdown $"),
+    contracts:
+      symbol === "MNQ"
+        ? t("固定手数", "Fixed contracts")
+        : t("合约上限", "Contracts"),
     trades: t("每日笔数", "Trades/day"),
     stop_ticks: t("止损跳数", "Stop ticks"),
     slip_ticks: t("滑点跳数", "Slip ticks"),
-    fee: t("手续费 $", "Round trip $"),
+    fee: t("每手往返费用 $", "Round trip $"),
   };
   const net = [0];
   for (const x of data?.journal || [])
@@ -661,6 +673,13 @@ function App() {
                     </div>
                   );
                 })}
+                {r.target_usd && (
+                  <footer>
+                    MNQ × {r.contracts} · SL {usd(r.trade)} · TP{" "}
+                    {usd(r.target_usd)} · {t("移动止损", "Trail")}{" "}
+                    {usd(r.trail_usd)}
+                  </footer>
+                )}
                 <footer>
                   {t(
                     "自定义 Topstep 风格规则 · 每次回放独立计账",
@@ -732,7 +751,16 @@ function App() {
                     <option value="paper">{t("模拟交易", "Paper")}</option>
                     <option value="backtest">{t("回测", "Backtest")}</option>
                   </select>
-                  <select value={symbol} onChange={(e) => sym(e.target.value)}>
+                  <select
+                    value={symbol}
+                    onChange={(e) => {
+                      sym(e.target.value);
+                      if (info)
+                        configure(
+                          e.target.value === "MNQ" ? info.mnq : info.rules,
+                        );
+                    }}
+                  >
                     {info?.symbols.map((x) => (
                       <option key={x}>{x}</option>
                     ))}
@@ -765,6 +793,14 @@ function App() {
                   />
                 </div>
                 <div className="fields">
+                  {symbol === "MNQ" && (
+                    <small style={{ gridColumn: "1/-1" }}>
+                      {t(
+                        "整仓美元，止损止盈含费用和滑点。入场即跟踪，按已完成 K 线更新，跳空可能超损。",
+                        "USD per position including costs. Trail from entry using completed bars. Gaps can exceed SL.",
+                      )}
+                    </small>
+                  )}
                   {Object.keys(rules).map((k) => (
                     <label key={k}>
                       {labels[k]}

@@ -1,6 +1,12 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
 ## V2.1 交易控制台 / Trading desk
+### MNQ paper preset
+
+MNQ defaults to 3 fixed contracts, $300 net stop, $1,520 net profit target and a $300 trailing distance across the whole position. The CLI uses this preset when no explicit rules file is supplied. Other roots and the explicit legacy rules.json retain the one-minute model described below. In the web form, selecting another root resets its parameters.
+
+With $5 round trip per contract and two ticks of slippage on each leg, planned costs total $21. Each tick is $1.50 across three contracts. The initial stop is 186 ticks from the raw opening price and the target rounds up to 1,028 ticks ($1,521 modeled net). The 200-tick trail tightens from favorable completed-bar extremes for the following bar. Stop takes priority on ambiguous bars after checking the open. Gaps can exceed planned loss. No overlapping positions. Exit at 15:59 ET close, first open after a data gap, or last processed close on halt or replay end. Account daily loss ($500) and trailing drawdown ($1,000) remain independent.
+
 
 本地运行 `./setup-web.sh`，打开 http://127.0.0.1:3000 。选择「新建回放」，上传单品种、至少两个交易日的 1 分钟 CSV 或 JSONL，选择模拟交易或回测，核对品种、策略和风控参数。日期按纽约交易日筛选，图表为 UTC。点击日志中的交易可定位到相应 K 线。紧急停止会创建 STOP，解除后需重新开始回放。
 
