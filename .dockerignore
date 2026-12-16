@@ -12,3 +12,5 @@
 !web/**
 
 web/__pycache__/
+
+!daily.py

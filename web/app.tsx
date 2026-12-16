@@ -256,6 +256,154 @@ const icons = [
   ShieldCheck,
   ArrowLeftRight,
 ];
+type Session = {
+  day: string;
+  state: string;
+  final: boolean;
+  range?: { count: number; low: number; high: number };
+  entry?: number;
+  exit?: number;
+  side?: number;
+  target?: number;
+  position?: { stop: number };
+  reason?: string;
+  pnl?: number;
+  account_net: number;
+  last?: string;
+  error?: string;
+  decisions?: [string, number, string][];
+};
+type Worker = {
+  completed?: number;
+  online: boolean;
+  at?: string;
+  state?: string;
+  source?: string;
+  reports: Session[];
+};
+function Daily({ en }: { en: boolean }) {
+  const [worker, update] = useState<Worker>();
+  const t = (cn: string, eng: string) => (en ? eng : cn);
+  useEffect(() => {
+    let active = true;
+    function refresh() {
+      api("daily")
+        .then((x) => {
+          if (active) update(x);
+        })
+        .catch(() => {
+          if (active) update(undefined);
+        });
+    }
+    refresh();
+    const timer = setInterval(refresh, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  const names: Record<string, string> = {
+    standby: "等待 08:00",
+    holiday: "休市",
+    building: "构建区间",
+    watch: "观察突破",
+    position: "模拟持仓",
+    signal: "信号待确认",
+    gap: "行情缺口",
+    stale: "行情过期",
+    feed_error: "行情连接异常",
+    closed: "已平仓",
+    no_trade: "当日无成交",
+    missed: "错过入场时段",
+    blocked: "暂停，需检查历史持仓或行情源",
+    incomplete: "数据不完整",
+    halted: "当日已停止",
+    preflight: "盘前检查",
+  };
+  const label = (s: string) => (en ? s.replaceAll("_", " ") : names[s] || s);
+  const clock = (date?: string) =>
+    date
+      ? new Date(date).toLocaleString("en-US", {
+          timeZone: "America/New_York",
+          hourCycle: "h23",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          month: "2-digit",
+          day: "2-digit",
+        })
+      : "—";
+  return (
+    <details className="daily">
+      <summary>
+        <b>MNQ × 3 · TBR</b> &nbsp; {t("每日模拟", "Daily paper")} ·{" "}
+        {worker?.source === "delayed"
+          ? t("延迟行情", "Delayed feed")
+          : worker?.source === "file"
+            ? t("外部文件行情", "File feed")
+            : "—"}{" "}
+        ·{" "}
+        <strong
+          role="status"
+          style={{
+            color:
+              worker?.online &&
+              !["blocked", "stale", "gap", "incomplete", "feed_error"].includes(
+                worker.state || "",
+              )
+                ? green
+                : red,
+          }}
+        >
+          {worker?.online
+            ? label(worker.state || "")
+            : t("任务离线", "Worker offline")}
+        </strong>{" "}
+        · {t("验证天数", "Validation days")} {worker?.completed ?? 0}/20 ·{" "}
+        {clock(worker?.at)} ET　{t("查看日报", "Reports")}
+      </summary>
+      <p>
+        {t(
+          "独立模拟账户 · 纽约 08:00 启动 · 10:00 停止开仓 · 默认参数固定，回放设置不影响每日任务。",
+          "Separate paper account · 08:00 ET start · entries end at 10:00 · replay settings do not affect this worker.",
+        )}
+      </p>
+      {worker?.reports.map((x) => (
+        <section key={x.day}>
+          <b>
+            {x.day} · {label(x.state)} ·{" "}
+            {x.final ? t("日报", "Final") : t("盘中", "Intraday")}
+          </b>
+          <p>
+            {t("最近 K 线", "Latest bar")} {clock(x.last)} ET ·{" "}
+            {x.range?.count ?? 0}/60{" "}
+            {x.range?.count === 60 && (
+              <>
+                · {x.range.low} — {x.range.high}
+              </>
+            )}{" "}
+            · {t("账户累计", "Account total")} {usd(x.account_net)}
+          </p>
+          {x.entry && (
+            <p>
+              {x.side === 1 ? t("做多", "Long") : t("做空", "Short")} {x.entry}{" "}
+              → {x.exit ?? "…"} · TP {x.target} ·{" "}
+              {x.position ? "SL " + x.position.stop : x.reason} ·{" "}
+              {x.pnl != null ? usd(x.pnl) : "—"}
+            </p>
+          )}
+          {x.decisions?.map(([stamp, , decision]) => (
+            <small key={stamp}>
+              {clock(stamp)} ET · {decision}　
+            </small>
+          ))}
+          {x.error && <small>{x.error}</small>}
+        </section>
+      ))}
+    </details>
+  );
+}
+
 function App() {
   const [en, lang] = useState(localStorage.lang === "en"),
     t = (cn: string, eng: string) => (en ? eng : cn);
@@ -453,7 +601,7 @@ function App() {
       <main className="wrap">
         <section className="flex top">
           <div>
-            <small>WORKSPACE &nbsp; / &nbsp; V2.1</small>
+            <small>WORKSPACE &nbsp; / &nbsp; V2.2</small>
             <h1>{t("交易控制台", "Trading desk")}</h1>
           </div>
           <div className="grow" />
@@ -470,6 +618,7 @@ function App() {
             {t("新建回放", "New replay")}
           </button>
         </section>
+        <Daily en={en} />
         {(status.killed || status.busy || waiting || error) && (
           <p className="notice">
             {status.killed

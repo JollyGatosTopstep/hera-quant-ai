@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import urlsplit
@@ -36,6 +37,39 @@ def connect():
 
 def state():
     return {"killed": kill.exists(), "busy": lock.locked(), "processed": progress}
+
+
+@app.get("/api/daily")
+def daily_status():
+    with closing(connect()) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='heartbeat'"
+        ).fetchone():
+            return {"online": False, "reports": []}
+        hb = db.execute("SELECT at,state,source FROM heartbeat WHERE id=1").fetchone()
+        reports = [
+            json.loads(x[0])
+            for x in db.execute("SELECT body FROM daily ORDER BY day DESC LIMIT 30")
+        ]
+        online = bool(
+            hb
+            and (datetime.now(UTC) - datetime.fromisoformat(hb["at"])).total_seconds()
+            < 165
+        )
+        completed = db.execute(
+            """SELECT COUNT(*) FROM daily
+            WHERE json_extract(body,'$.final')=1
+            AND json_extract(body,'$.state') IN ('no_trade','closed')
+            AND coalesce(json_extract(body,'$.partial'),0)=0
+            AND json_extract(body,'$.source')=?""",
+            (hb["source"] if hb else "",),
+        ).fetchone()[0]
+        return {
+            "completed": completed,
+            "online": online,
+            "reports": reports,
+            **(dict(hb) if hb else {}),
+        }
 
 
 @app.get("/api/info")

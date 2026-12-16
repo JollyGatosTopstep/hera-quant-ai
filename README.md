@@ -1,5 +1,24 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
+
+## V2.2 每日模拟 / Daily paper service
+
+用 Docker Compose 在持续运行的 Linux 主机上启动两个服务。浏览器可以关闭。打开控制台上方的「每日模拟」查看状态、账户累计、交易决定与日报。下方的历史回放结果与每日账户相互独立。没有实盘通道。
+
+```sh
+mkdir -p .state .feed
+export HERA_UID="$(id -u)" HERA_GID="$(id -g)"
+docker compose up -d --build
+docker compose logs --tail 10 worker
+```
+
+Visit http://127.0.0.1:3000. Use a private authenticated proxy for remote access. Keep one worker and the same writable .state directory across restarts. Both containers share .state/hera.sqlite and .state/STOP. The web-only setup script runs no scheduler. The Docker restart policy requires the host and Docker daemon to be running.
+
+* Default HERA_FEED=delayed polls the public Yahoo Finance MNQ=F one-day chart every 45 seconds during the active window. This unofficial source may be delayed, rate limited, revised or unavailable. Verify your rights to automated use. It is not exchange-certified. The worker drops the last potentially incomplete observation and rejects entries with bar lag over 20 minutes.
+* For a separately licensed feed set HERA_FEED=file and run Compose again before a new session. An external publisher must atomically replace .feed/MNQ.jsonl with ordered, closed, one-minute bars for the current session, starting by 08:12 ET. Use the JSONL fields below including symbol MNQ. Polling interval 10 seconds, freshness limit 120 seconds. No subscriber or broker credentials are accepted. Keep one feed per account and session.
+* The CME equity calendar handles holidays, early closes and New York daylight saving time. Verify exceptional exchange changes. Preflight starts at 08:00 ET. The worker uses the fixed MNQ TBR preset below with a separate persistent account and one entry per date. A signal must be observed on the latest completed minute and saved before the next bar is processed. The modeled fill uses the next bar open, recorded when that bar completes. Delayed or skipped signals are never backfilled. Wall clock and bar entry must both precede 10:00 ET. Delay reduces the usable window.
+* A missing minute pauses processing until backfill. HTTP failures retry with up to 120 seconds of backoff. A prior unresolved position blocks new entries pending manual review. The emergency stop is shared with replay. Once observed by the worker during a session it latches for that day and marks open paper positions at the last processed close with costs. It cannot guarantee an executable fill.
+* The daily pane polls every 10 seconds, shows heartbeat and status alerts, and lists the last 30 reports. No external messages are sent. Reports finalize at 16:00 ET or early close with up to 21 minutes allowed for delayed data. Interrupted or missed sessions are not proof of successful validation. The 20-session counter counts finalized monitored closed/no-trade days per source, excluding flagged partial sessions. It does not authorize live trading.
 ## V2.1 交易控制台 / Trading desk
 
 ### TBR · 08:12–09:12 ET

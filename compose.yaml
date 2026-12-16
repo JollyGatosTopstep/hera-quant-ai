@@ -1,0 +1,26 @@
+x-common: &common
+  image: hera-paper:2.2
+  user: "${HERA_UID:-1000}:${HERA_GID:-1000}"
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  volumes:
+    - ./.state:/state
+services:
+  dashboard:
+    <<: *common
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "${HERA_BIND:-127.0.0.1}:3000:3000"
+  worker:
+    <<: *common
+    command: ["python","daily.py"]
+    environment:
+      HERA_FEED: "${HERA_FEED:-delayed}"
+    volumes:
+      - ./.state:/state
+      - ./.feed:/feed:ro

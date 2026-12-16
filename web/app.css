@@ -424,3 +424,23 @@ form button,
     display: none;
   }
 }
+.daily {
+  margin: 8px 0 18px;
+  padding: 14px 18px;
+  border: 1px solid #28445a;
+  border-radius: 12px;
+  background: #101e2e;
+  color: #abc0db;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.daily summary {
+  cursor: pointer;
+}
+.daily b {
+  color: #e6eefb;
+}
+.daily section {
+  padding: 12px 0;
+  border-top: 1px solid #263951;
+}
