@@ -148,6 +148,8 @@ def replay(data):
                 research.ema[5],
                 signals.get(strategy, 0),
                 pending,
+                signals.get("range_high"),
+                signals.get("range_low"),
             ]
         )
         metrics.update(

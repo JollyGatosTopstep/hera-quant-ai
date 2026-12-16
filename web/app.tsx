@@ -154,6 +154,31 @@ function Chart({
           .map((b) => ({ time: time(b), value: b[i] })),
       );
     }
+    const tbr = data.summary.strategy === "TBR";
+    if (tbr && marks) {
+      // Extend each completed range over its build window for display only.
+      for (const column of [11, 12]) {
+        const points: { time: UTCTimestamp; value: number }[] = [];
+        for (let i = 0; i < bars.length; i++) {
+          if (bars[i][column] == null) continue;
+          if (i === 0 || bars[i - 1][column] == null) {
+            for (let j = Math.max(0, i - 59); j < i; j++)
+              points.push({ time: time(bars[j]), value: bars[i][column] });
+          }
+          points.push({ time: time(bars[i]), value: bars[i][column] });
+          if (bars[i + 1]?.[column] == null) {
+            const level = chart.addSeries(LineSeries, {
+              color: column === 11 ? red : green,
+              lineWidth: 2,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            });
+            level.setData(points.splice(0));
+          }
+        }
+      }
+    }
     if (vwap) line(6, "#e8af64");
     const hist = chart.addSeries(
       HistogramSeries,
@@ -179,10 +204,20 @@ function Chart({
         color: macd ? (b[7] > b[8] ? green : red) : color(b) + "55",
       })),
     );
-    const ix = bars.findIndex((b) => b[0] == focus);
+    const selected =
+      focus ||
+      (tbr ? Date.parse(data.journal.at(-1)?.fill_bar || "") / 1000 : 0);
+    let ix = bars.findIndex((b) => b[0] === selected);
+    if (tbr && ix < 0)
+      for (let i = bars.length - 1; i >= 0; i--) {
+        if (bars[i][11] != null) {
+          ix = i;
+          break;
+        }
+      }
     const to = ix < 0 ? bars.length + 2 : Math.min(ix + 38, bars.length + 2);
     chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(-1, to - (innerWidth < 650 ? 47 : 100)),
+      from: Math.max(-1, to - (tbr ? 150 : innerWidth < 650 ? 47 : 100)),
       to,
     });
     return () => chart.remove();
@@ -229,7 +264,7 @@ function App() {
     [modal, show] = useState(""),
     [error, err] = useState(""),
     [symbol, sym] = useState("MNQ"),
-    [strategy, strat] = useState("FVG"),
+    [strategy, strat] = useState("TBR"),
     [mode, setMode] = useState("paper"),
     [rules, configure] = useState<Rules>({}),
     [file, choose] = useState<File>(),
@@ -337,6 +372,7 @@ function App() {
     session: t("日内平仓", "Session end"),
     gap: t("行情缺口", "Data gap"),
     end: t("回放结束", "Replay end"),
+    invalid_entry: t("开盘越界或目标不足", "Invalid open or reward"),
     stop: t("止损", "Stop"),
     close: t("收盘", "Close"),
     frequency: t("交易次数上限", "Trade cap"),
@@ -524,6 +560,14 @@ function App() {
                   </button>
                 </h3>
                 <Chart {...{ data, marks, vwap, macd, focus }} />
+                {s.strategy === "TBR" && (
+                  <footer>
+                    {t(
+                      "纽约 08:12–09:12 · 红线为区间高点，绿线为低点 · 止盈看另一端",
+                      "08:12–09:12 ET · Red high / green low · Opposite boundary target",
+                    )}
+                  </footer>
+                )}
                 <footer>
                   {t(
                     "蓝色箭头为通过验证的信号，灰色为否决。",
@@ -676,8 +720,10 @@ function App() {
                 {r.target_usd && (
                   <footer>
                     MNQ × {r.contracts} · SL {usd(r.trade)} · TP{" "}
-                    {usd(r.target_usd)} · {t("移动止损", "Trail")}{" "}
-                    {usd(r.trail_usd)}
+                    {s.strategy === "TBR"
+                      ? t("区间另一端", "Opposite boundary")
+                      : usd(r.target_usd)}{" "}
+                    · {t("移动止损", "Trail")} {usd(r.trail_usd)}
                   </footer>
                 )}
                 <footer>
@@ -755,6 +801,11 @@ function App() {
                     value={symbol}
                     onChange={(e) => {
                       sym(e.target.value);
+                      if (
+                        strategy === "TBR" &&
+                        !["NQ", "MNQ"].includes(e.target.value)
+                      )
+                        strat("FVG");
                       if (info)
                         configure(
                           e.target.value === "MNQ" ? info.mnq : info.rules,
@@ -769,9 +820,13 @@ function App() {
                     value={strategy}
                     onChange={(e) => strat(e.target.value)}
                   >
-                    {info?.strategies.map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
+                    {info?.strategies
+                      .filter(
+                        (x) => x !== "TBR" || ["NQ", "MNQ"].includes(symbol),
+                      )
+                      .map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
                   </select>
                 </div>
                 <p>
@@ -801,21 +856,35 @@ function App() {
                       )}
                     </small>
                   )}
-                  {Object.keys(rules).map((k) => (
-                    <label key={k}>
-                      {labels[k]}
-                      <input
-                        type="number"
-                        required
-                        min={k === "fee" ? 0.01 : 1}
-                        step={k === "fee" ? 0.01 : 1}
-                        value={rules[k] || ""}
-                        onChange={(e) =>
-                          configure({ ...rules, [k]: +e.target.value })
-                        }
-                      />
-                    </label>
-                  ))}
+                  {strategy === "TBR" && (
+                    <small style={{ gridColumn: "1/-1" }}>
+                      {t(
+                        "纽约 08:12–09:12 定区间，扫高收回做空，扫低收回做多。止盈看另一端，每天最多一笔，10:00 后不开仓。",
+                        "08:12–09:12 ET range. Fade the reclaim toward the opposite boundary. One trade daily before 10:00.",
+                      )}
+                    </small>
+                  )}
+                  {Object.keys(rules)
+                    .filter(
+                      (k) =>
+                        strategy !== "TBR" ||
+                        !["target_usd", "trades"].includes(k),
+                    )
+                    .map((k) => (
+                      <label key={k}>
+                        {labels[k]}
+                        <input
+                          type="number"
+                          required
+                          min={k === "fee" ? 0.01 : 1}
+                          step={k === "fee" ? 0.01 : 1}
+                          value={rules[k] || ""}
+                          onChange={(e) =>
+                            configure({ ...rules, [k]: +e.target.value })
+                          }
+                        />
+                      </label>
+                    ))}
                 </div>
                 {error && <p className="notice">{msg}</p>}
                 <button

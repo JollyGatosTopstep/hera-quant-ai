@@ -1,6 +1,14 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
 ## V2.1 交易控制台 / Trading desk
+
+### TBR · 08:12–09:12 ET
+
+控制台默认策略。纽约时间 08:12 至 09:11 共 60 根完整的一分钟 K 线确定高低点。扫高后收回做空，扫低后收回做多，目标为区间另一端。每天每次回放至多成交一次。图上高低线回画至区间起点仅供查看。
+
+Select TBR for NQ or MNQ, or run `.venv/bin/python hera.py paper data/mnq.csv MNQ --strategy TBR`. Require uninterrupted minute bars. After the hour, a strict sweep followed by a close strictly inside on the same or a later bar triggers a reversal without a MACD veto. Ignore dual sweeps. The next open must remain inside with room to cover modeled costs. Entry times are 09:13–09:59 ET inclusive on weekdays. One fill per session per replay. A data gap resets the setup. The chart extends completed levels backward for context only.
+
+The opposite boundary replaces the fixed profit target. MNQ keeps its preset stop and trail. NQ defaults to a 12-tick stop without trailing. Stops, slippage, fees, gaps and existing account limits still apply. 10:00 ends entries only. Open trades can continue until an exit or the 15:59 close. Other strategies keep the original entry hours and exit models.
 ### MNQ paper preset
 
 MNQ defaults to 3 fixed contracts, $300 net stop, $1,520 net profit target and a $300 trailing distance across the whole position. The CLI uses this preset when no explicit rules file is supplied. Other roots and the explicit legacy rules.json retain the one-minute model described below. In the web form, selecting another root resets its parameters.
@@ -40,7 +48,7 @@ Use Python 3.11+ with venv and system tzdata. From the repository root run
 
 Supply your own chronological one-minute bars for one contract per file. CSV headers are `timestamp,open,high,low,close,volume`. JSON Lines uses one object with the same keys per line. Use ISO 8601 bar opening times with UTC offset. Optional symbol must match the CLI. Supported roots are NQ/MNQ, GC/MGC, YM/MYM and ES/MES. Validate feed licensing, tick alignment, session coverage and rolls before use. Missing minutes cancel pending signals and restart indicators.
 
-Both commands replay history with identical simulated fills and distinct trial labels. Each invocation starts a fresh account. The last 30% of sessions (rounded up) are reserved after input validation. Keep the dataset fixed across experiments. Trading dates roll at 18:00 New York time. Entries are restricted to weekdays from 09:30 through 15:59 ET. No holiday calendar.
+Both commands replay history with identical simulated fills and distinct trial labels. Each invocation starts a fresh account. The last 30% of sessions (rounded up) are reserved after input validation. Keep the dataset fixed across experiments. Trading dates roll at 18:00 New York time. Except for TBR, entries are restricted to weekdays from 09:30 through 15:59 ET. No holiday calendar.
 
 ### Decision path
 

@@ -132,3 +132,62 @@ class MNQTests(unittest.TestCase):
             h.PortfolioManager().size(
                 h.Rules(trade=1, target_usd=1520, trail_usd=300), 0.25, 2
             )
+
+
+class MorningRangeTests(unittest.TestCase):
+    # Normalized boundary comparisons, no market quotes or performance claims.
+    def setUp(self):
+        from types import SimpleNamespace
+
+        self.inside = SimpleNamespace(h=1, l=-1, c=0)
+        self.above = SimpleNamespace(h=2, l=0, c=2)
+        self.below = SimpleNamespace(h=0, l=-2, c=0)
+        self.both = SimpleNamespace(h=2, l=-2, c=0)
+        self.range = h.MorningRange()
+        for minute in range(492, 552):
+            self.assertEqual(self.range.observe(self.inside, minute), 0)
+
+    def test_failed_high(self):
+        self.assertEqual(self.range.observe(self.above, 555), 0)
+        self.assertEqual(self.range.observe(self.inside, 556), -1)
+        self.assertEqual(self.range.target(-1), -1)
+        self.assertEqual(self.range.observe(self.inside, 557), 0)
+
+    def test_failed_low_without_macd_filter(self):
+        side = self.range.observe(self.below, 552)
+        self.assertEqual(side, 1)
+        self.assertEqual(self.range.target(side), 1)
+        self.assertEqual(
+            h.StrategyValidator().validate({"TBR": side, "MACD": -1}, "TBR"), 1
+        )
+
+    def test_no_trade(self):
+        self.assertEqual(self.range.observe(self.inside, 552), 0)
+        self.assertEqual(self.range.observe(self.both, 553), 0)
+        self.assertEqual(self.range.observe(self.below, 599), 0)
+        incomplete = h.MorningRange()
+        for minute in range(493, 552):
+            incomplete.observe(self.inside, minute)
+        self.assertEqual(incomplete.observe(self.below, 552), 0)
+
+    def test_one_per_day(self):
+        # Normalized offsets and mocked execution only.
+        start = datetime(2024, 7, 2, 8, 12, tzinfo=h.ET)
+        bars = [
+            h.Bar(start + timedelta(minutes=i), 0, 10, -11 if i >= 60 else -10, 0, 0)
+            for i in [*range(70), 1440]
+        ]
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(h.Bracket, "advance", return_value=(None, None, "mock", 0)),
+        ):
+            report = h.Commander(db, Path(tmp) / "STOP").run(
+                bars, "MNQ", "TBR", h.default_rules("MNQ"), "paper"
+            )
+        self.assertEqual(report["fills"], 1)
+        self.assertEqual(
+            db.execute("select fill_bar from journal").fetchone()[0],
+            bars[61].t.isoformat(),
+        )

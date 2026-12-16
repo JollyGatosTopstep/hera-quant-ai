@@ -22,7 +22,7 @@ CONTRACTS = {
     "YM": (1, 5),
     "MYM": (1, 0.5),
 }
-STRATEGIES = ["FVG", "IFVG", "MSS", "BOS", "OTE", "AsiaSweep", "VWAP", "MACD"]
+STRATEGIES = ["TBR", "FVG", "IFVG", "MSS", "BOS", "OTE", "AsiaSweep", "VWAP", "MACD"]
 
 
 @dataclass(frozen=True)
@@ -133,9 +133,45 @@ class QuantResearcher:
         return out
 
 
+class MorningRange:
+    """Opening timestamps in New York. A missing minute resets this object."""
+
+    def __init__(self):
+        self.count = 0
+        self.high = -math.inf
+        self.low = math.inf
+        self.side = 0
+
+    def observe(self, b, minute):
+        if 492 <= minute < 552:
+            self.count += 1
+            self.high = max(self.high, b.h)
+            self.low = min(self.low, b.l)
+            return 0
+        if self.count != 60 or self.low >= self.high or not 552 <= minute < 599:
+            return 0
+        high = b.h > self.high
+        low = b.l < self.low
+        if high and low:
+            self.side = 0
+            return 0
+        if high or low:
+            self.side = -1 if high else 1
+        if self.low < b.c < self.high:
+            signal = self.side
+            self.side = 0
+            return signal
+        return 0
+
+    def target(self, side):
+        return self.low if side < 0 else self.high
+
+
 class StrategyValidator:
     def validate(self, signals, strategy):
         side = signals.get(strategy, 0)
+        if strategy == "TBR":
+            return side
         return side if side in (-1, 1) and signals["MACD"] != -side else 0
 
 
@@ -300,6 +336,9 @@ class Commander:
     def run(self, bars, symbol, strategy, r, mode, observe=None, start="", end=""):
         if mode not in ("paper", "backtest") or strategy not in STRATEGIES:
             raise ValueError("Unsupported mode or strategy")
+        tbr = strategy == "TBR"
+        if tbr and symbol not in ("NQ", "MNQ"):
+            raise ValueError("TBR supports NQ and MNQ")
         tick, point = CONTRACTS[symbol]
         days = sorted({b.day for b in bars})
         if len(days) < 2:
@@ -345,10 +384,12 @@ class Commander:
                 status = "killed"
                 break
             local = b.t.astimezone(ET)
+            minute = local.hour * 60 + local.minute
             gap = not prev or prev.day != b.day or b.t - prev.t != timedelta(minutes=1)
             if gap:
                 if position:
                     settle(position.close(b.o, "gap"))
+                morning = MorningRange()
                 scout, research = MarketScout(), QuantResearcher()
                 pending = 0
             if not prev or prev.day != b.day:
@@ -357,9 +398,17 @@ class Commander:
                 not position
                 and pending
                 and local.weekday() < 5
-                and 570 <= local.hour * 60 + local.minute < 960
+                and (553 <= minute < 600 if tbr else 570 <= minute < 960)
             ):
                 decision = risk.approve(qty, cost)
+                if tbr and decision == "approved":
+                    target = morning.target(pending)
+                    if (
+                        not morning.low < b.o < morning.high
+                        or pending * (target - b.o)
+                        <= 2 * r.slip_ticks * tick + r.fee / point
+                    ):
+                        decision = "invalid_entry"
                 order = (
                     trial,
                     prev.t.isoformat(),
@@ -377,6 +426,23 @@ class Commander:
                     if decision == "kill":
                         status = "killed"
                         break
+                elif tbr:
+                    slip = pending * r.slip_ticks * tick
+                    if r.target_usd:
+                        loss, _, distance = Bracket.offsets(r, tick, point)
+                    else:
+                        loss, distance = r.stop_ticks * tick, math.inf
+                    position = Bracket(
+                        pending,
+                        b.o + slip,
+                        b.o - pending * min(loss, distance),
+                        target,
+                        distance,
+                        slip,
+                        qty,
+                        point,
+                        r.fee,
+                    )
                 elif r.target_usd:
                     position = Bracket.open(b.o, pending, r, tick, point)
                 else:
@@ -386,6 +452,12 @@ class Commander:
                 if result:
                     settle(result)
             signals = research.signals(scout, b)
+            if tbr:
+                if not risk.count and not position and local.weekday() < 5:
+                    signals["TBR"] = morning.observe(b, minute)
+                if morning.count == 60 and 551 <= minute < 600:
+                    signals["range_high"] = morning.high
+                    signals["range_low"] = morning.low
             pending = validator.validate(signals, strategy)
             if observe:
                 observe(b, signals, pending, scout, research, risk, qty, cost)
