@@ -1,0 +1,63 @@
+//@version=6
+indicator("Hera B 2.3 | Open research", overlay=true)
+waitOpen = input.bool(true, "Watch sweeps from 09:30 ET")
+minPts = input.float(0, "Minimum NAS100 points (0 disables)", minval=0)
+maxPts = input.float(0, "Maximum NAS100 points (0 disables)", minval=0)
+midGate = input.bool(false, "Long below / short above midpoint")
+useSMT = input.bool(true, "Require Pepperstone US500 divergence")
+// Attach to BlackBull NAS100 1m. Never substitute the chart's series for US500.
+[ph, pl, pt] = request.security("PEPPERSTONE:US500", "1", [high, low, time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off)
+bool chartOK = str.upper(syminfo.tickerid) == "BLACKBULL:NAS100" and timeframe.period == "1"
+bool paired = chartOK and (not useSMT or (not na(pt) and pt == time and not na(ph) and not na(pl)))
+int n = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
+var float hi = na
+var float lo = na
+var float refHi = na
+var float refLo = na
+var int count = 0
+var int pending = 0
+var bool used = false
+var bool refUp = false
+var bool refDown = false
+bool buy = false
+bool sell = false
+if barstate.isconfirmed
+    if n == 492 or not paired or na(time[1]) or time - time[1] != 60000
+        count := 0
+        pending := 0
+        used := false
+        refUp := false
+        refDown := false
+    if paired and n >= 492 and n < 552 and count == n - 492
+        hi := count == 0 ? high : math.max(hi, high)
+        lo := count == 0 ? low : math.min(lo, low)
+        refHi := count == 0 ? ph : math.max(refHi, ph)
+        refLo := count == 0 ? pl : math.min(refLo, pl)
+        count += 1
+    bool sizeOK = hi > lo and hi - lo >= minPts and (maxPts == 0 or hi - lo <= maxPts)
+    if paired and count == 60 and n >= (waitOpen ? 570 : 552) and n < 599 and not used and (not useSMT or refHi > refLo) and sizeOK
+        refUp := refUp or ph > refHi
+        refDown := refDown or pl < refLo
+        if high > hi and low < lo
+            pending := 0
+        else if high > hi
+            pending := -1
+        else if low < lo
+            pending := 1
+        if close > lo and close < hi
+            buy := pending == 1 and (not useSMT or not refDown) and (not midGate or close < (hi + lo) / 2)
+            sell := pending == -1 and (not useSMT or not refUp) and (not midGate or close > (hi + lo) / 2)
+            used := buy or sell
+            pending := 0
+bool ready = paired and count == 60 and n >= 551 and n < 960
+plot(ready ? hi : na, "NAS100 high", color=color.red, style=plot.style_linebr)
+plot(ready ? lo : na, "NAS100 low", color=color.teal, style=plot.style_linebr)
+plot(ready ? (hi+lo)/2 : na, "Box midpoint", color=color.yellow, style=plot.style_linebr)
+bgcolor(chartOK and n>=492 and n<552 ? color.new(color.blue, 88) : na)
+bgcolor(ready and (hi-lo < minPts or (maxPts > 0 and hi-lo > maxPts)) and n<600 ? color.new(color.red,85) : na)
+plotshape(buy, title="Bullish setup", style=shape.triangleup, location=location.belowbar, color=color.lime, text="B+")
+plotshape(sell, title="Bearish setup", style=shape.triangledown, location=location.abovebar, color=color.red, text="B-")
+bgcolor(not chartOK or (n >= 492 and n < 600 and not paired) ? color.new(color.orange, 82) : na)
+alertcondition(buy, "Hera B long setup", "NAS100 low reclaim - check SMT setting")
+alertcondition(sell, "Hera B short setup", "NAS100 high reclaim - check SMT setting")
+

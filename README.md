@@ -1,6 +1,19 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
 
+## V2.3 研究版 / Open research
+
+选择 **TBR23** 对比 09:30 与 09:12 两种观察起点。区间最小和最大宽度分别按品种的指数点数填写，0 表示不限制。黄虚线为区间中点。可选中线过滤要求做多收回在下半区、做空收回在上半区。逐日检查表以纽约时间显示信号和成交。每日后台仍使用原版 TBR。
+
+This is a testable interpretation of the course outline. The course thresholds, dealing-range definition and entry checklist remain unverified. No profitability or course fidelity is implied. The optional midpoint is a proxy based on the morning box. Choose NQ, MNQ, ES or MES. Unlike the original TBR, by default TBR23 ignores bars between 09:12 and 09:29 ET for sweep detection. The first eligible bar starts at 09:30 and can fill at 09:31. A wick beyond a boundary after the cutoff counts even if the open was outside. A close strictly inside and the following valid open are still required. Prior-year strategy settings and the reserved holdout remain separate. For ES, the original $200 risk limit blocks the default $205 modeled exposure. No automatic limit increases.
+
+```sh
+.venv/bin/python hera.py backtest data/mnq.csv MNQ --strategy TBR23 --research research.json
+.venv/bin/python hera.py backtest data/mnq.csv MNQ --strategy TBR
+```
+
+The separate DM Charts file `pine/HeraB23.pine` runs on BlackBull NAS100 1m with Pepperstone US500 divergence enabled by default. Blue shading marks the build window, red indicates a failed width gate and orange indicates unavailable paired data or a chart mismatch. The Pine indicator marks setups only. The Python replay uses futures data without the cross-broker SMT filter. Their signals may differ.
+
 ## V2.2 每日模拟 / Daily paper service
 
 用 Docker Compose 在持续运行的 Linux 主机上启动两个服务。浏览器可以关闭。打开控制台上方的「每日模拟」查看状态、账户累计、交易决定与日报。下方的历史回放结果与每日账户相互独立。没有实盘通道。

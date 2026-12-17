@@ -184,6 +184,9 @@ def replay(data):
                 pending,
                 signals.get("range_high"),
                 signals.get("range_low"),
+                (signals["range_high"] + signals["range_low"]) / 2
+                if "range_low" in signals
+                else None,
             ]
         )
         metrics.update(
@@ -198,7 +201,15 @@ def replay(data):
 
     with closing(connect()) as db:
         summary = Commander(db, kill).run(
-            bars, symbol, strategy, rules, mode, record, start, end
+            bars,
+            symbol,
+            strategy,
+            rules,
+            mode,
+            record,
+            start,
+            end,
+            data.get("research"),
         )
         metrics.update(today=summary["today"], drawdown=summary["drawdown"])
         payload = {

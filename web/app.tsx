@@ -39,8 +39,31 @@ type Trade = {
   decision: string;
   reason: string;
 };
+type Research = {
+  min_points: number;
+  max_points: number;
+  wait_open: boolean;
+  midpoint: boolean;
+};
 type Report = {
   summary: {
+    research?: Research;
+    checklist?: Record<
+      string,
+      {
+        status: string;
+        count: number;
+        width?: number;
+        mid?: number;
+        entry?: string;
+        decision?: string;
+        signal?: string;
+        target?: number;
+        reason?: string;
+        pnl?: number;
+        sweep?: number;
+      }
+    >;
     trial: number;
     mode: string;
     status: string;
@@ -154,10 +177,10 @@ function Chart({
           .map((b) => ({ time: time(b), value: b[i] })),
       );
     }
-    const tbr = data.summary.strategy === "TBR";
+    const tbr = data.summary.strategy.startsWith("TBR");
     if (tbr && marks) {
       // Extend each completed range over its build window for display only.
-      for (const column of [11, 12]) {
+      for (const column of data.summary.research ? [11, 12, 13] : [11, 12]) {
         const points: { time: UTCTimestamp; value: number }[] = [];
         for (let i = 0; i < bars.length; i++) {
           if (bars[i][column] == null) continue;
@@ -168,7 +191,8 @@ function Chart({
           points.push({ time: time(bars[i]), value: bars[i][column] });
           if (bars[i + 1]?.[column] == null) {
             const level = chart.addSeries(LineSeries, {
-              color: column === 11 ? red : green,
+              color: column === 13 ? "#edb56d" : column === 11 ? red : green,
+              lineStyle: column === 13 ? 2 : 0,
               lineWidth: 2,
               priceLineVisible: false,
               lastValueVisible: false,
@@ -412,7 +436,13 @@ function App() {
     [modal, show] = useState(""),
     [error, err] = useState(""),
     [symbol, sym] = useState("MNQ"),
-    [strategy, strat] = useState("TBR"),
+    [strategy, strat] = useState("TBR23"),
+    [research, setResearch] = useState<Research>({
+      min_points: 0,
+      max_points: 0,
+      wait_open: true,
+      midpoint: false,
+    }),
     [mode, setMode] = useState("paper"),
     [rules, configure] = useState<Rules>({}),
     [file, choose] = useState<File>(),
@@ -476,6 +506,7 @@ function App() {
         start,
         end,
         rules,
+        research: strategy === "TBR23" ? research : undefined,
         text: await file.text(),
         format: file.name.split(".").pop()?.toLowerCase(),
       });
@@ -601,7 +632,7 @@ function App() {
       <main className="wrap">
         <section className="flex top">
           <div>
-            <small>WORKSPACE &nbsp; / &nbsp; V2.2</small>
+            <small>WORKSPACE &nbsp; / &nbsp; V2.3</small>
             <h1>{t("交易控制台", "Trading desk")}</h1>
           </div>
           <div className="grow" />
@@ -709,7 +740,82 @@ function App() {
                   </button>
                 </h3>
                 <Chart {...{ data, marks, vwap, macd, focus }} />
-                {s.strategy === "TBR" && (
+                {s.checklist && s.research && (
+                  <details className="daily" open>
+                    <summary>
+                      {t("研究版 · 入场检查表", "Research · entry checks")} ·{" "}
+                      {s.research.wait_open ? "09:30" : "09:12"} ET ·{" "}
+                      {s.research.min_points || 0} –{" "}
+                      {s.research.max_points || "∞"} pt · {t("中线", "Mid")}{" "}
+                      {s.research.midpoint ? "ON" : "OFF"}
+                    </summary>
+                    <div className="scroll" style={{ maxHeight: 220 }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            {[
+                              t("日期", "Day"),
+                              t("宽度", "Width"),
+                              t("中线", "Mid"),
+                              t("扫单", "Sweep"),
+                              t("信号", "Signal"),
+                              t("入场", "Entry"),
+                              t("结果", "Result"),
+                            ].map((x) => (
+                              <th key={x}>{x}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Object.entries(s.checklist).map(([day, c]) => (
+                            <tr key={day}>
+                              <td>{day}</td>
+                              <td>{c.width ?? "—"}</td>
+                              <td>{c.mid ?? "—"}</td>
+                              <td>
+                                {c.sweep === 1
+                                  ? t("低", "Low")
+                                  : c.sweep === -1
+                                    ? t("高", "High")
+                                    : "—"}
+                              </td>
+                              <td>{c.signal || "—"}</td>
+                              <td>{c.entry || "—"}</td>
+                              <td>
+                                {c.entry
+                                  ? t("目标 ", "Target ") +
+                                    c.target +
+                                    " · " +
+                                    (reasons[c.reason || ""] ||
+                                      c.reason ||
+                                      "") +
+                                    " " +
+                                    (c.pnl == null ? "" : usd(c.pnl))
+                                  : c.decision
+                                    ? reasons[c.decision] || c.decision
+                                    : en
+                                      ? c.status
+                                      : (
+                                          {
+                                            wide: "区间过宽",
+                                            narrow: "区间过窄",
+                                            swept: "未收回",
+                                            midpoint: "中线过滤",
+                                            waiting: "未扫单",
+                                            incomplete: "区间不完整",
+                                            gap: "数据缺口",
+                                            confirmed: "已确认",
+                                          } as Record<string, string>
+                                        )[c.status]}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                )}
+                {s.strategy.startsWith("TBR") && (
                   <footer>
                     {t(
                       "纽约 08:12–09:12 · 红线为区间高点，绿线为低点 · 止盈看另一端",
@@ -869,7 +975,7 @@ function App() {
                 {r.target_usd && (
                   <footer>
                     MNQ × {r.contracts} · SL {usd(r.trade)} · TP{" "}
-                    {s.strategy === "TBR"
+                    {s.strategy.startsWith("TBR")
                       ? t("区间另一端", "Opposite boundary")
                       : usd(r.target_usd)}{" "}
                     · {t("移动止损", "Trail")} {usd(r.trail_usd)}
@@ -951,8 +1057,12 @@ function App() {
                     onChange={(e) => {
                       sym(e.target.value);
                       if (
-                        strategy === "TBR" &&
-                        !["NQ", "MNQ"].includes(e.target.value)
+                        strategy.startsWith("TBR") &&
+                        !(
+                          strategy === "TBR23"
+                            ? ["NQ", "MNQ", "ES", "MES"]
+                            : ["NQ", "MNQ"]
+                        ).includes(e.target.value)
                       )
                         strat("FVG");
                       if (info)
@@ -970,8 +1080,10 @@ function App() {
                     onChange={(e) => strat(e.target.value)}
                   >
                     {info?.strategies
-                      .filter(
-                        (x) => x !== "TBR" || ["NQ", "MNQ"].includes(symbol),
+                      .filter((x) =>
+                        x === "TBR23"
+                          ? ["NQ", "MNQ", "ES", "MES"].includes(symbol)
+                          : x !== "TBR" || ["NQ", "MNQ"].includes(symbol),
                       )
                       .map((x) => (
                         <option key={x}>{x}</option>
@@ -1005,7 +1117,60 @@ function App() {
                       )}
                     </small>
                   )}
-                  {strategy === "TBR" && (
+                  {strategy === "TBR23" && (
+                    <>
+                      <small style={{ gridColumn: "1/-1" }}>
+                        {t(
+                          "研究版 · 纽约时间。区间宽度按指数点计算，0 关闭该项。仅影响本次回放。",
+                          "Research · ET. Range limits in points, 0 disables a bound. Replay only.",
+                        )}
+                      </small>
+                      {(["min_points", "max_points"] as const).map((k, i) => (
+                        <label key={k}>
+                          {i
+                            ? t("最大宽度", "Max width")
+                            : t("最小宽度", "Min width")}
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            required
+                            value={research[k]}
+                            onChange={(e) =>
+                              setResearch({ ...research, [k]: +e.target.value })
+                            }
+                          />
+                        </label>
+                      ))}
+                      {(["wait_open", "midpoint"] as const).map((k, i) => (
+                        <label key={k}>
+                          <input
+                            type="checkbox"
+                            checked={research[k]}
+                            onChange={(e) =>
+                              setResearch({
+                                ...research,
+                                [k]: e.target.checked,
+                              })
+                            }
+                          />
+                          {i
+                            ? t(
+                                "下半区做多，上半区做空",
+                                "Long below / short above mid",
+                              )
+                            : t("09:30 起观察扫单", "Watch from 09:30")}
+                        </label>
+                      ))}
+                      {research.max_points > 0 &&
+                        research.min_points > research.max_points && (
+                          <small>
+                            {t("最小宽度不能大于最大宽度", "Inverted bounds")}
+                          </small>
+                        )}
+                    </>
+                  )}
+                  {strategy.startsWith("TBR") && (
                     <small style={{ gridColumn: "1/-1" }}>
                       {t(
                         "纽约 08:12–09:12 定区间，扫高收回做空，扫低收回做多。止盈看另一端，每天最多一笔，10:00 后不开仓。",
@@ -1016,7 +1181,7 @@ function App() {
                   {Object.keys(rules)
                     .filter(
                       (k) =>
-                        strategy !== "TBR" ||
+                        !strategy.startsWith("TBR") ||
                         !["target_usd", "trades"].includes(k),
                     )
                     .map((k) => (

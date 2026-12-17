@@ -22,7 +22,18 @@ CONTRACTS = {
     "YM": (1, 5),
     "MYM": (1, 0.5),
 }
-STRATEGIES = ["TBR", "FVG", "IFVG", "MSS", "BOS", "OTE", "AsiaSweep", "VWAP", "MACD"]
+STRATEGIES = [
+    "TBR",
+    "TBR23",
+    "FVG",
+    "IFVG",
+    "MSS",
+    "BOS",
+    "OTE",
+    "AsiaSweep",
+    "VWAP",
+    "MACD",
+]
 
 
 @dataclass(frozen=True)
@@ -167,10 +178,64 @@ class MorningRange:
         return self.low if side < 0 else self.high
 
 
+@dataclass(frozen=True)
+class ResearchOptions:
+    min_points: float = 0
+    max_points: float = 0
+    wait_open: bool = True
+    midpoint: bool = False
+
+    def __post_init__(self):
+        for x in (self.min_points, self.max_points):
+            if type(x) not in (int, float) or not math.isfinite(x) or x < 0:
+                raise ValueError("Invalid range size")
+        if self.max_points and self.max_points < self.min_points:
+            raise ValueError("Inverted limits")
+        if type(self.wait_open) != bool or type(self.midpoint) != bool:
+            raise ValueError("Expected switches")
+
+
+class ResearchRange(MorningRange):
+    """Experimental gates. Never used by the scheduled worker."""
+
+    def __init__(self, options):
+        super().__init__()
+        self.options = options
+        self.status = "incomplete"
+        self.sweep = 0
+
+    def observe(self, b, minute):
+        if minute < 552:
+            super().observe(b, minute)
+            if self.count == 60:
+                width = self.high - self.low
+                if width <= 0 or width < self.options.min_points:
+                    self.status = "narrow"
+                elif self.options.max_points and width > self.options.max_points:
+                    self.status = "wide"
+                else:
+                    self.status = "waiting"
+            return 0
+        if self.count != 60 or self.status in ("narrow", "wide") or minute >= 599:
+            return 0
+        if self.options.wait_open and minute < 570:
+            return 0
+        side = super().observe(b, minute)
+        if self.side or side:
+            self.sweep = self.side or side
+            self.status = "swept"
+        if side:
+            if self.options.midpoint and side * (b.c - (self.high + self.low) / 2) >= 0:
+                self.status = "midpoint"
+                return 0
+            self.status = "confirmed"
+        return side
+
+
 class StrategyValidator:
     def validate(self, signals, strategy):
         side = signals.get(strategy, 0)
-        if strategy == "TBR":
+        if strategy in ("TBR", "TBR23"):
             return side
         return side if side in (-1, 1) and signals["MACD"] != -side else 0
 
@@ -333,11 +398,29 @@ class Commander:
   CREATE TABLE IF NOT EXISTS journal(trial, signal_time, fill_bar, side, qty, decision, entry, exit, reason, pnl);
   """)
 
-    def run(self, bars, symbol, strategy, r, mode, observe=None, start="", end=""):
+    def run(
+        self,
+        bars,
+        symbol,
+        strategy,
+        r,
+        mode,
+        observe=None,
+        start="",
+        end="",
+        options=None,
+    ):
         if mode not in ("paper", "backtest") or strategy not in STRATEGIES:
             raise ValueError("Unsupported mode or strategy")
-        tbr = strategy == "TBR"
-        if tbr and symbol not in ("NQ", "MNQ"):
+        experimental = strategy == "TBR23"
+        tbr = strategy in ("TBR", "TBR23")
+        if options and not experimental:
+            raise ValueError("Research options require TBR23")
+        options = ResearchOptions(**(options or {}))
+        checklist = {}
+        if experimental and symbol not in ("NQ", "MNQ", "ES", "MES"):
+            raise ValueError("TBR23 requires Nasdaq or S&P futures")
+        if strategy == "TBR" and symbol not in ("NQ", "MNQ"):
             raise ValueError("TBR supports NQ and MNQ")
         tick, point = CONTRACTS[symbol]
         days = sorted({b.day for b in bars})
@@ -356,7 +439,17 @@ class Commander:
                 raise ValueError("No development sessions in date range")
         trial = self.db.execute(
             "INSERT INTO trials(mode,symbol,strategy,rules,status) VALUES(?,?,?,?, 'started')",
-            (mode, symbol, strategy, json.dumps(asdict(r))),
+            (
+                mode,
+                symbol,
+                strategy,
+                json.dumps(
+                    {
+                        **asdict(r),
+                        **({"research": asdict(options)} if experimental else {}),
+                    }
+                ),
+            ),
         ).lastrowid
         self.db.commit()
         risk = RiskOfficer(r, self.kill)
@@ -368,6 +461,8 @@ class Commander:
         def settle(result):
             nonlocal position, fills
             risk.settle(result[-1])
+            if experimental:
+                audit.update(reason=result[2], pnl=result[3])
             self.db.execute(
                 "INSERT INTO journal VALUES(?,?,?,?,?,?,?,?,?,?)", order + result
             )
@@ -389,11 +484,17 @@ class Commander:
             if gap:
                 if position:
                     settle(position.close(b.o, "gap"))
-                morning = MorningRange()
+                morning = ResearchRange(options) if experimental else MorningRange()
                 scout, research = MarketScout(), QuantResearcher()
                 pending = 0
             if not prev or prev.day != b.day:
                 risk.reset()
+            if experimental and local.weekday() < 5 and 492 <= minute < 600:
+                audit = checklist.setdefault(
+                    str(local.date()), {"status": "incomplete", "count": 0}
+                )
+                if gap and audit["count"] and "entry" not in audit:
+                    audit["status"] = "gap"
             if (
                 not position
                 and pending
@@ -409,6 +510,12 @@ class Commander:
                         <= 2 * r.slip_ticks * tick + r.fee / point
                     ):
                         decision = "invalid_entry"
+                if experimental:
+                    audit["decision"] = decision
+                    if decision == "approved":
+                        audit.update(
+                            entry=local.strftime("%H:%M"), target=target, side=pending
+                        )
                 order = (
                     trial,
                     prev.t.isoformat(),
@@ -454,7 +561,22 @@ class Commander:
             signals = research.signals(scout, b)
             if tbr:
                 if not risk.count and not position and local.weekday() < 5:
-                    signals["TBR"] = morning.observe(b, minute)
+                    signals[strategy] = morning.observe(b, minute)
+                    if experimental and 492 <= minute < 600 and morning.count:
+                        audit.update(
+                            status=morning.status,
+                            count=morning.count,
+                            sweep=morning.sweep,
+                        )
+                        if morning.count == 60:
+                            audit.update(
+                                high=morning.high,
+                                low=morning.low,
+                                width=morning.high - morning.low,
+                                mid=(morning.high + morning.low) / 2,
+                            )
+                        if signals[strategy]:
+                            audit["signal"] = local.strftime("%H:%M")
                 if morning.count == 60 and 551 <= minute < 600:
                     signals["range_high"] = morning.high
                     signals["range_low"] = morning.low
@@ -468,6 +590,11 @@ class Commander:
         self.db.execute("UPDATE trials SET status=? WHERE id=?", (status, trial))
         self.db.commit()
         return {
+            **(
+                {"checklist": checklist, "research": asdict(options)}
+                if experimental
+                else {}
+            ),
             "today": risk.today,
             "drawdown": round(risk.high - risk.net, 2),
             "trial": trial,
@@ -490,6 +617,7 @@ def main():
     p.add_argument("symbol", choices=CONTRACTS)
     p.add_argument("--strategy", choices=STRATEGIES, default="FVG")
     p.add_argument("--rules", type=Path)
+    p.add_argument("--research", type=Path, help="TBR23 JSON gates")
     a = p.parse_args()
     r = Rules(**json.loads(a.rules.read_text())) if a.rules else default_rules(a.symbol)
     db = sqlite3.connect(os.getenv("HERA_DB", "hera.sqlite"))
@@ -497,7 +625,12 @@ def main():
         print(
             json.dumps(
                 Commander(db, Path(os.getenv("HERA_KILL", "STOP"))).run(
-                    load(a.file, a.symbol), a.symbol, a.strategy, r, a.mode
+                    load(a.file, a.symbol),
+                    a.symbol,
+                    a.strategy,
+                    r,
+                    a.mode,
+                    options=json.loads(a.research.read_text()) if a.research else None,
                 )
             )
         )

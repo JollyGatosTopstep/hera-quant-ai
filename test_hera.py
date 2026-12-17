@@ -191,3 +191,49 @@ class MorningRangeTests(unittest.TestCase):
             db.execute("select fill_bar from journal").fetchone()[0],
             bars[61].t.isoformat(),
         )
+
+
+class ResearchTests(unittest.TestCase):
+    # Relative boundaries, not market observations.
+    def box(self, **kwargs):
+        from types import SimpleNamespace
+
+        box = h.ResearchRange(h.ResearchOptions(**kwargs))
+        for m in range(492, 552):
+            box.observe(SimpleNamespace(h=1, l=-1), m)
+        return box
+
+    def test_window(self):
+        from types import SimpleNamespace
+
+        high = SimpleNamespace(h=2, l=0, c=0.5)
+        box = self.box()
+        self.assertEqual(box.observe(high, 555), 0)
+        self.assertEqual(box.observe(SimpleNamespace(h=1, l=0, c=0.5), 570), 0)
+        self.assertEqual(box.observe(high, 571), -1)
+        self.assertEqual(self.box(wait_open=False).observe(high, 555), -1)
+        self.assertEqual(self.box().observe(high, 599), 0)
+
+    def test_width(self):
+        self.assertEqual(self.box(min_points=3).status, "narrow")
+        self.assertEqual(self.box(max_points=1).status, "wide")
+        self.assertEqual(self.box(min_points=2, max_points=2).status, "waiting")
+        for x in [-1, float("inf"), True]:
+            with self.assertRaises(ValueError):
+                self.box(min_points=x)
+        with self.assertRaises(ValueError):
+            self.box(min_points=2, max_points=1)
+
+    def test_midpoint(self):
+        from types import SimpleNamespace
+
+        for side in (-1, 1):
+            for c in [-0.5, 0, 0.5]:
+                box = self.box(midpoint=True)
+                result = box.observe(
+                    SimpleNamespace(
+                        h=2 if side < 0 else 1, l=-2 if side > 0 else -1, c=c
+                    ),
+                    570,
+                )
+                self.assertEqual(result, side if c * side < 0 else 0)
