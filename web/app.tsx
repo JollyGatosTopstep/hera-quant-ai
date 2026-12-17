@@ -461,12 +461,12 @@ function App() {
     [filter, select] = useState("approved"),
     [page, paginate] = useState(0);
   const failure = (e: Error) => err(e.message);
-  async function view(id: number) {
+  async function view(id: number, initial = false) {
     const d = await api("report/" + id);
     setData(d);
     point(0);
     paginate(0);
-    show("");
+    if (!initial) show("");
     err("");
   }
   useEffect(() => {
@@ -475,7 +475,7 @@ function App() {
         setInfo(i);
         configure(i.mnq);
         setStatus(i);
-        if (i.history.length) return view(i.history[0].id);
+        if (i.history.length) return view(i.history[0].id, true);
       })
       .catch(failure);
     const ws = new WebSocket(location.origin.replace("http", "ws") + "/ws");
