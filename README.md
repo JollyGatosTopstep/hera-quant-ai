@@ -1,6 +1,8 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
 
+[Session Range + Astra C1 study and reproduction instructions](studies/ASTRA.md)
+
 ## V2.4 · TBR24 paper research
 
 选择 TBR24 可测试扫单深度、二次确认、净盈亏比、保本和同步 SMT 对照。保留 TBR23 对照。每日任务仍运行原 TBR。此版本没有启用实盘。完整课程规则尚未核实。参数是可复现的研究假设。
