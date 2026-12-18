@@ -47,6 +47,11 @@ type Research = {
 };
 type Report = {
   summary: {
+    stats?: {
+      win_pct: number | null;
+      payoff: number | null;
+      max_drawdown: number;
+    };
     research?: Research;
     checklist?: Record<
       string,
@@ -62,6 +67,8 @@ type Report = {
         reason?: string;
         pnl?: number;
         sweep?: number;
+        rr?: number;
+        confirmation?: string;
       }
     >;
     trial: number;
@@ -436,7 +443,16 @@ function App() {
     [modal, show] = useState(""),
     [error, err] = useState(""),
     [symbol, sym] = useState("MNQ"),
-    [strategy, strat] = useState("TBR23"),
+    [strategy, strat] = useState("TBR24"),
+    [advanced, setAdvanced] = useState({
+      sweep_ticks: 2,
+      confirmation: "any",
+      confirm_bars: 3,
+      min_rr: 1,
+      breakeven_r: 1,
+      smt: false,
+    }),
+    [reference, selectReference] = useState<File>(),
     [research, setResearch] = useState<Research>({
       min_points: 0,
       max_points: 0,
@@ -506,7 +522,17 @@ function App() {
         start,
         end,
         rules,
-        research: strategy === "TBR23" ? research : undefined,
+        research:
+          strategy === "TBR24"
+            ? { ...research, ...advanced }
+            : strategy === "TBR23"
+              ? research
+              : undefined,
+        reference:
+          strategy === "TBR24" && advanced.smt
+            ? await reference?.text()
+            : undefined,
+        ref_format: reference?.name.split(".").pop()?.toLowerCase(),
         text: await file.text(),
         format: file.name.split(".").pop()?.toLowerCase(),
       });
@@ -546,6 +572,8 @@ function App() {
         ]
       : [];
   const reasons: Record<string, string> = {
+    reward: t("盈亏比不足", "Low reward/risk"),
+    breakeven: t("保本", "Breakeven"),
     target: t("止盈", "Take profit"),
     trail: t("移动止损", "Trailing stop"),
     session: t("日内平仓", "Session end"),
@@ -632,7 +660,7 @@ function App() {
       <main className="wrap">
         <section className="flex top">
           <div>
-            <small>WORKSPACE &nbsp; / &nbsp; V2.3</small>
+            <small>WORKSPACE &nbsp; / &nbsp; V2.4</small>
             <h1>{t("交易控制台", "Trading desk")}</h1>
           </div>
           <div className="grow" />
@@ -740,6 +768,15 @@ function App() {
                   </button>
                 </h3>
                 <Chart {...{ data, marks, vwap, macd, focus }} />
+                {s.stats && (
+                  <footer>
+                    {t("胜率", "Win rate")}{" "}
+                    {s.stats.win_pct == null ? "—" : s.stats.win_pct + "%"} ·{" "}
+                    {t("平均盈亏比", "Payoff")} {s.stats.payoff ?? "—"} ·{" "}
+                    {t("最大已实现回撤", "Max realized drawdown")}{" "}
+                    {usd(s.stats.max_drawdown)}
+                  </footer>
+                )}
                 {s.checklist && s.research && (
                   <details className="daily" open>
                     <summary>
@@ -759,6 +796,9 @@ function App() {
                               t("中线", "Mid"),
                               t("扫单", "Sweep"),
                               t("信号", "Signal"),
+                              ...(s.strategy === "TBR24"
+                                ? [t("确认", "Confirm"), "R"]
+                                : []),
                               t("入场", "Entry"),
                               t("结果", "Result"),
                             ].map((x) => (
@@ -780,6 +820,12 @@ function App() {
                                     : "—"}
                               </td>
                               <td>{c.signal || "—"}</td>
+                              {s.strategy === "TBR24" && (
+                                <>
+                                  <td>{c.confirmation || "—"}</td>
+                                  <td>{c.rr ?? "—"}</td>
+                                </>
+                              )}
                               <td>{c.entry || "—"}</td>
                               <td>
                                 {c.entry
@@ -797,6 +843,12 @@ function App() {
                                       ? c.status
                                       : (
                                           {
+                                            shallow: "扫单过浅",
+                                            unconfirmed: "未确认",
+                                            ambiguous: "双向扫单",
+                                            expired: "确认超时",
+                                            missing_reference: "对照数据缺失",
+                                            no_smt: "无背离",
                                             wide: "区间过宽",
                                             narrow: "区间过窄",
                                             swept: "未收回",
@@ -1056,10 +1108,11 @@ function App() {
                     value={symbol}
                     onChange={(e) => {
                       sym(e.target.value);
+                      selectReference(undefined);
                       if (
                         strategy.startsWith("TBR") &&
                         !(
-                          strategy === "TBR23"
+                          ["TBR23", "TBR24"].includes(strategy)
                             ? ["NQ", "MNQ", "ES", "MES"]
                             : ["NQ", "MNQ"]
                         ).includes(e.target.value)
@@ -1081,7 +1134,7 @@ function App() {
                   >
                     {info?.strategies
                       .filter((x) =>
-                        x === "TBR23"
+                        ["TBR23", "TBR24"].includes(x)
                           ? ["NQ", "MNQ", "ES", "MES"].includes(symbol)
                           : x !== "TBR" || ["NQ", "MNQ"].includes(symbol),
                       )
@@ -1117,7 +1170,102 @@ function App() {
                       )}
                     </small>
                   )}
-                  {strategy === "TBR23" && (
+                  {strategy === "TBR24" && (
+                    <>
+                      {(
+                        [
+                          "sweep_ticks",
+                          "confirm_bars",
+                          "min_rr",
+                          "breakeven_r",
+                        ] as const
+                      ).map((k, i) => (
+                        <label key={k}>
+                          {
+                            [
+                              t("扫单深度（跳）", "Sweep ticks"),
+                              t("确认窗口（分钟）", "Confirmation bars"),
+                              t("最低净盈亏比", "Min net R"),
+                              t("保本触发 R · 0 关", "Breakeven R · 0 off"),
+                            ][i]
+                          }
+                          <input
+                            type="number"
+                            min={i < 2 ? 1 : 0}
+                            step={i < 2 ? 1 : "any"}
+                            required
+                            value={advanced[k]}
+                            onChange={(e) =>
+                              setAdvanced({ ...advanced, [k]: +e.target.value })
+                            }
+                          />
+                        </label>
+                      ))}
+                      <label>
+                        {t("二次确认", "Confirmation")}{" "}
+                        <select
+                          value={advanced.confirmation}
+                          onChange={(e) =>
+                            setAdvanced({
+                              ...advanced,
+                              confirmation: e.target.value,
+                            })
+                          }
+                        >
+                          {["any", "MSS", "FVG", "IFVG", "off"].map((x) => (
+                            <option key={x} value={x}>
+                              {x === "any"
+                                ? t("任一", "Any")
+                                : x === "off"
+                                  ? t("关闭", "Off")
+                                  : x}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={advanced.smt}
+                          onChange={(e) =>
+                            setAdvanced({ ...advanced, smt: e.target.checked })
+                          }
+                        />{" "}
+                        SMT ·{" "}
+                        {
+                          (
+                            {
+                              MNQ: "MES",
+                              NQ: "ES",
+                              ES: "NQ",
+                              MES: "MNQ",
+                            } as Record<string, string>
+                          )[symbol]
+                        }
+                      </label>
+                      {advanced.smt && (
+                        <label
+                          className="upload"
+                          style={{ gridColumn: "1/-1" }}
+                        >
+                          {reference?.name ||
+                            t(
+                              "选择同步对照文件（需 symbol 列）",
+                              "Select aligned reference with symbol",
+                            )}
+                          <input
+                            hidden
+                            type="file"
+                            accept=".csv,.jsonl"
+                            onChange={(e) =>
+                              selectReference(e.target.files?.[0])
+                            }
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
+                  {["TBR23", "TBR24"].includes(strategy) && (
                     <>
                       <small style={{ gridColumn: "1/-1" }}>
                         {t(
@@ -1203,7 +1351,13 @@ function App() {
                 {error && <p className="notice">{msg}</p>}
                 <button
                   className="primary"
-                  disabled={!file || waiting || status.busy || status.killed}
+                  disabled={
+                    !file ||
+                    (strategy === "TBR24" && advanced.smt && !reference) ||
+                    waiting ||
+                    status.busy ||
+                    status.killed
+                  }
                 >
                   <Play />
                   {waiting

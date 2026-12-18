@@ -1,6 +1,29 @@
 # hera-quant-ai
 Hera Quant AI — Autonomous Futures Research, TBR Strategy, AI Agents, Backtesting and Risk Management.
 
+## V2.4 · TBR24 paper research
+
+选择 TBR24 可测试扫单深度、二次确认、净盈亏比、保本和同步 SMT 对照。保留 TBR23 对照。每日任务仍运行原 TBR。此版本没有启用实盘。完整课程规则尚未核实。参数是可复现的研究假设。
+
+Use the dashboard or `.venv/bin/python hera.py backtest data/mnq.csv MNQ --strategy TBR24 --research research24.json`. Each trial resets account equity and keeps the V2.3 chronological split. No parameters are learned during a run.
+
+* The 08:12 box and 09:30 gate follow V2.3. Require two ticks beyond a boundary, ignore a dual sweep, then require a close inside. An outside close or another sweep invalidates a pending confirmation. Within three completed bars including the reclaim require a same-side MSS, IFVG or FVG. Choose one, any or off. The earliest fill is the next contiguous open. The opening reward after fees and slippage must be at least one planned loss (1R). The existing stop, opposite edge, trailing and one-fill rules apply.
+* For MNQ the preset is three contracts, $300 planned total loss and $300 trail. At 1R favorable net excursion, tighten the following bar's stop to the first tick covering fees and modeled slippage unless already tighter. Set breakeven_r to 0 to disable. Gaps can still lose money. Break-even can be redundant with trailing.
+* Optional futures SMT requires a synchronized second file with explicit symbol on every row. Enable smt and use --reference for MES against MNQ, ES against NQ, or the reverse. Each series builds its own box. The reference may not have swept the same side since the observation start. A missing reference minute blocks the session. The included study uses no reference.
+* [Hera B 2.4](pine/HeraB24.pine) is a separate DM Charts overlay for BlackBull NAS100 1m and Pepperstone US500. SMT defaults on. Dashed lines connect range edges to sweep extremes. The setup labels and 15-bar zones use the confirming close and an illustrative chart stop outside the box by the sweep depth. This gross chart R differs from the net futures model. No orders are sent.
+
+### Reproduce the historical comparison
+
+Source [Branden Morris, MNQ 1m Q4 2022–Q4 2025](https://www.kaggle.com/datasets/brandenmorris/mnq-1m-q4-2022-q4-2025-ts-ohlcv-sym), listed CC BY 4.0. Download the archive separately. No raw quotes are redistributed. Conversion takes regular full CME equity calendar sessions in 2024 from 08:00 through 15:59 ET and uses the preceding session's highest-volume outright contract. Prices are unadjusted and vendor data quality is not independently certified.
+
+```sh
+.venv/bin/python -m pip install -r requirements-web.txt
+.venv/bin/python prepare_mnq.py archive.zip mnq2024.csv
+.venv/bin/python compare.py mnq2024.csv > results.json
+```
+
+[Recorded comparison](studies/mnq2024.json) uses 249 sessions. The final 75, starting 2024-09-12, were withheld from signals and performance. Five fixed variants were compared on 60 development sessions, ranked by net USD and evaluated on the subsequent 30. The selected 09:12 variant fell from +$897 to −$237. The validation slice is now observed. The 60 and 90 trailing windows overlap the validation window and are descriptive only. Each window starts fresh, so drawdown lockouts can reduce trades in longer runs. Payoff is mean winning amount divided by mean absolute loss. Maximum drawdown uses realized net equity. No claim of statistical significance or promotion to daily execution.
+
 ## V2.3 研究版 / Open research
 
 选择 **TBR23** 对比 09:30 与 09:12 两种观察起点。区间最小和最大宽度分别按品种的指数点数填写，0 表示不限制。黄虚线为区间中点。可选中线过滤要求做多收回在下半区、做空收回在上半区。逐日检查表以纽约时间显示信号和成交。每日后台仍使用原版 TBR。
@@ -50,7 +73,7 @@ With $5 round trip per contract and two ticks of slippage on each leg, planned c
 
 本地运行 `./setup-web.sh`，打开 http://127.0.0.1:3000 。选择「新建回放」，上传单品种、至少两个交易日的 1 分钟 CSV 或 JSONL，选择模拟交易或回测，核对品种、策略和风控参数。日期按纽约交易日筛选，图表为 UTC。点击日志中的交易可定位到相应 K 线。紧急停止会创建 STOP，解除后需重新开始回放。
 
-Run `./setup-web.sh` with Python 3.11+, Node 24 and npm. Open http://127.0.0.1:3000 and select **New replay**. Upload a single instrument using the format below. The JSON request including the file must fit in 12 MiB. Select the matching root manually when symbol is absent. The optional date range uses New York trading dates after reserving the holdout. Charts display UTC. Select journal rows to locate fills. Arrows are strategy signals before risk and time filters. Agent counts describe the selected replay. WebSocket updates track processing and halt state. No market feed or brokerage connection.
+Run `./setup-web.sh` with Python 3.11+, Node 24 and npm. Open http://127.0.0.1:3000 and select **New replay**. Upload a single instrument using the format below. The JSON request including the file must fit in 32 MiB. Select the matching root manually when symbol is absent. The optional date range uses New York trading dates after reserving the holdout. Charts display UTC. Select journal rows to locate fills. Arrows are strategy signals before risk and time filters. Agent counts describe the selected replay. WebSocket updates track processing and halt state. No market feed or brokerage connection.
 
 For Docker use
 

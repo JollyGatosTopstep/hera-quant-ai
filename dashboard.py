@@ -16,14 +16,22 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from dataclasses import asdict
-from hera import default_rules, CONTRACTS, STRATEGIES, Commander, Rules, load
+from hera import (
+    reference_symbol,
+    default_rules,
+    CONTRACTS,
+    STRATEGIES,
+    Commander,
+    Rules,
+    load,
+)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 db_path = os.getenv("HERA_DB", "hera.sqlite")
 kill = Path(os.getenv("HERA_KILL", "STOP"))
 lock = Lock()
 progress = 0
-limit = 12 * 1024 * 1024
+limit = 32 * 1024 * 1024
 
 
 def connect():
@@ -155,6 +163,13 @@ def replay(data):
         path = Path(folder) / ("bars." + data["format"])
         path.write_text(data["text"].lstrip("\ufeff"))
         bars = load(path, symbol)
+        ref = None
+        if strategy == "TBR24" and data.get("research", {}).get("smt"):
+            if data["ref_format"] not in ("csv", "jsonl"):
+                raise ValueError
+            ref_path = Path(folder) / ("reference." + data["ref_format"])
+            ref_path.write_text(data["reference"].lstrip("\ufeff"))
+            ref = load(ref_path, reference_symbol(symbol), require_symbol=True)
     start, end = data.get("start", ""), data.get("end", "")
     chart = []
     metrics = {
@@ -210,6 +225,7 @@ def replay(data):
             start,
             end,
             data.get("research"),
+            reference=ref,
         )
         metrics.update(today=summary["today"], drawdown=summary["drawdown"])
         payload = {

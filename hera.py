@@ -25,6 +25,7 @@ CONTRACTS = {
 STRATEGIES = [
     "TBR",
     "TBR23",
+    "TBR24",
     "FVG",
     "IFVG",
     "MSS",
@@ -51,7 +52,7 @@ class Bar:
         return local.date() + timedelta(days=int(local.hour >= 18))
 
 
-def load(path, symbol):
+def load(path, symbol, require_symbol=False):
     with path.open() as f:
         rows = csv.DictReader(f) if path.suffix == ".csv" else map(json.loads, f)
         bars = []
@@ -61,7 +62,7 @@ def load(path, symbol):
                 t.tzinfo is None
                 or t.second
                 or t.microsecond
-                or r.get("symbol", symbol) != symbol
+                or r.get("symbol", None if require_symbol else symbol) != symbol
             ):
                 raise ValueError("Expected aware minute and matching symbol")
             b = Bar(
@@ -232,10 +233,137 @@ class ResearchRange(MorningRange):
         return side
 
 
+@dataclass(frozen=True)
+class AdvancedOptions(ResearchOptions):
+    sweep_ticks: int = 2
+    confirmation: str = "any"
+    confirm_bars: int = 3
+    min_rr: float = 1
+    breakeven_r: float = 1
+    smt: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.confirmation not in ("off", "any", "FVG", "IFVG", "MSS"):
+            raise ValueError("Unknown confirmation")
+        if any(type(x) != int or x < 1 for x in (self.sweep_ticks, self.confirm_bars)):
+            raise ValueError("Invalid sweep or confirmation window")
+        if type(self.smt) != bool or any(
+            type(x) not in (int, float) or not math.isfinite(x) or x < 0
+            for x in (self.min_rr, self.breakeven_r)
+        ):
+            raise ValueError("Invalid gates")
+
+
+class AdvancedRange(ResearchRange):
+    def __init__(self, options, tick):
+        super().__init__(options)
+        self.depth = options.sweep_ticks * tick
+        self.candidate = 0
+        self.ref = MorningRange()
+        self.reference_ok = True
+        self.broken = set()
+        self.outside = 0
+        self.proof = ""
+
+    def check(self, b, minute, signals, reference):
+        o = self.options
+        if o.smt and 492 <= minute < 599:
+            if reference is None or reference.t != b.t:
+                self.reference_ok = False
+            elif minute < 552:
+                self.ref.observe(reference, minute)
+            elif minute >= (570 if o.wait_open else 552):
+                if reference.h > self.ref.high:
+                    self.broken.add(-1)
+                if reference.l < self.ref.low:
+                    self.broken.add(1)
+        if minute < 552:
+            return super().observe(b, minute)
+        if (
+            minute >= 599
+            or self.count != 60
+            or self.status in ("wide", "narrow")
+            or (o.wait_open and minute < 570)
+        ):
+            return 0
+        if o.smt and (
+            not self.reference_ok
+            or self.ref.count != 60
+            or self.ref.high <= self.ref.low
+        ):
+            self.status = "missing_reference"
+            return 0
+        up, down = b.h > self.high, b.l < self.low
+        if up or down:
+            self.candidate = 0
+            if up and down:
+                self.outside = 0
+                self.status = "ambiguous"
+                return 0
+            side = -1 if up else 1
+            if self.outside != side:
+                self.outside = 0
+            if max(b.h - self.high, self.low - b.l) >= self.depth:
+                self.outside = self.sweep = side
+                self.status = "swept"
+            elif not self.outside:
+                self.status = "shallow"
+        if not self.low < b.c < self.high:
+            self.candidate = 0
+            return 0
+        if self.outside:
+            self.candidate, self.outside = self.outside, 0
+            self.expires = minute + o.confirm_bars - 1
+            self.proof = ""
+        side = self.candidate
+        if not side:
+            return 0
+        if minute > self.expires:
+            self.status = "expired"
+            self.candidate = 0
+            return 0
+        if o.smt and side in self.broken:
+            self.status = "no_smt"
+            self.candidate = 0
+            return 0
+        if o.midpoint and side * (b.c - (self.high + self.low) / 2) >= 0:
+            self.status = "midpoint"
+            return 0
+        keys = ("MSS", "IFVG", "FVG") if o.confirmation == "any" else (o.confirmation,)
+        self.proof = next((k for k in keys if signals.get(k) == side), "")
+        if o.confirmation != "off" and not self.proof:
+            self.status = "unconfirmed"
+            return 0
+        self.status = "confirmed"
+        self.candidate = 0
+        return side
+
+
+def protect(position, b, tick, cost, trigger):
+    """A completed bar may only change the next bar's stop."""
+    if not trigger:
+        return
+    side = position.side
+    best = b.h if side > 0 else b.l
+    gain = (
+        side * (best - position.slip - position.entry) * position.point - position.fee
+    )
+    if gain >= trigger * cost:
+        offset = (
+            math.ceil((position.fee / position.point + abs(position.slip)) / tick)
+            * tick
+        )
+        stop = position.entry + side * offset
+        if side * (stop - position.stop) > 0:
+            position.stop = stop
+            position.reason = "breakeven"
+
+
 class StrategyValidator:
     def validate(self, signals, strategy):
         side = signals.get(strategy, 0)
-        if strategy in ("TBR", "TBR23"):
+        if strategy in ("TBR", "TBR23", "TBR24"):
             return side
         return side if side in (-1, 1) and signals["MACD"] != -side else 0
 
@@ -390,6 +518,25 @@ class PaperExecutionTrader:
         return entry, exit_price, "stop" if hit else "close", pnl
 
 
+def stats(pnls):
+    wins = [x for x in pnls if x > 0]
+    losses = [-x for x in pnls if x < 0]
+    net = peak = dd = 0
+    for x in pnls:
+        net += x
+        peak = max(net, peak)
+        dd = max(dd, peak - net)
+    return dict(
+        trades=len(pnls),
+        net=round(net, 2),
+        win_pct=round(100 * len(wins) / len(pnls), 2) if pnls else None,
+        payoff=round(sum(wins) / len(wins) / (sum(losses) / len(losses)), 3)
+        if wins and losses
+        else None,
+        max_drawdown=round(dd, 2),
+    )
+
+
 class Commander:
     def __init__(self, db, kill):
         self.db, self.kill = db, kill
@@ -409,17 +556,22 @@ class Commander:
         start="",
         end="",
         options=None,
+        reference=None,
     ):
         if mode not in ("paper", "backtest") or strategy not in STRATEGIES:
             raise ValueError("Unsupported mode or strategy")
-        experimental = strategy == "TBR23"
-        tbr = strategy in ("TBR", "TBR23")
+        v24 = strategy == "TBR24"
+        experimental = strategy in ("TBR23", "TBR24")
+        tbr = strategy in ("TBR", "TBR23", "TBR24")
         if options and not experimental:
             raise ValueError("Research options require TBR23")
-        options = ResearchOptions(**(options or {}))
+        options = (AdvancedOptions if v24 else ResearchOptions)(**(options or {}))
+        if v24 and options.smt and not reference:
+            raise ValueError("SMT requires synchronized reference bars")
+        refs = {b.t: b for b in (reference or [])}
         checklist = {}
         if experimental and symbol not in ("NQ", "MNQ", "ES", "MES"):
-            raise ValueError("TBR23 requires Nasdaq or S&P futures")
+            raise ValueError("Research requires Nasdaq or S&P futures")
         if strategy == "TBR" and symbol not in ("NQ", "MNQ"):
             raise ValueError("TBR supports NQ and MNQ")
         tick, point = CONTRACTS[symbol]
@@ -458,8 +610,11 @@ class Commander:
         trader = PaperExecutionTrader()
         position = None
 
+        pnls = []
+
         def settle(result):
             nonlocal position, fills
+            pnls.append(result[-1])
             risk.settle(result[-1])
             if experimental:
                 audit.update(reason=result[2], pnl=result[3])
@@ -484,7 +639,13 @@ class Commander:
             if gap:
                 if position:
                     settle(position.close(b.o, "gap"))
-                morning = ResearchRange(options) if experimental else MorningRange()
+                morning = (
+                    AdvancedRange(options, tick)
+                    if v24
+                    else ResearchRange(options)
+                    if experimental
+                    else MorningRange()
+                )
                 scout, research = MarketScout(), QuantResearcher()
                 pending = 0
             if not prev or prev.day != b.day:
@@ -510,6 +671,13 @@ class Commander:
                         <= 2 * r.slip_ticks * tick + r.fee / point
                     ):
                         decision = "invalid_entry"
+                if v24 and decision == "approved":
+                    reward = (
+                        pending * (target - b.o) - 2 * r.slip_ticks * tick
+                    ) * point - r.fee
+                    audit["rr"] = round(reward / cost, 3)
+                    if reward < cost * options.min_rr:
+                        decision = "reward"
                 if experimental:
                     audit["decision"] = decision
                     if decision == "approved":
@@ -558,16 +726,24 @@ class Commander:
                 result = position.advance(b, local.hour == 15 and local.minute == 59)
                 if result:
                     settle(result)
+                elif v24:
+                    protect(position, b, tick, cost, options.breakeven_r)
             signals = research.signals(scout, b)
             if tbr:
                 if not risk.count and not position and local.weekday() < 5:
-                    signals[strategy] = morning.observe(b, minute)
+                    signals[strategy] = (
+                        morning.check(b, minute, signals, refs.get(b.t))
+                        if v24
+                        else morning.observe(b, minute)
+                    )
                     if experimental and 492 <= minute < 600 and morning.count:
                         audit.update(
                             status=morning.status,
                             count=morning.count,
                             sweep=morning.sweep,
                         )
+                        if v24:
+                            audit["confirmation"] = morning.proof
                         if morning.count == 60:
                             audit.update(
                                 high=morning.high,
@@ -597,6 +773,7 @@ class Commander:
             ),
             "today": risk.today,
             "drawdown": round(risk.high - risk.net, 2),
+            "stats": stats(pnls),
             "trial": trial,
             "status": status,
             "mode": mode,
@@ -610,6 +787,10 @@ class Commander:
         }
 
 
+def reference_symbol(symbol):
+    return {"MNQ": "MES", "NQ": "ES", "ES": "NQ", "MES": "MNQ"}[symbol]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["paper", "backtest"])
@@ -617,7 +798,8 @@ def main():
     p.add_argument("symbol", choices=CONTRACTS)
     p.add_argument("--strategy", choices=STRATEGIES, default="FVG")
     p.add_argument("--rules", type=Path)
-    p.add_argument("--research", type=Path, help="TBR23 JSON gates")
+    p.add_argument("--research", type=Path, help="TBR23 or TBR24 JSON gates")
+    p.add_argument("--reference", type=Path)
     a = p.parse_args()
     r = Rules(**json.loads(a.rules.read_text())) if a.rules else default_rules(a.symbol)
     db = sqlite3.connect(os.getenv("HERA_DB", "hera.sqlite"))
@@ -630,6 +812,11 @@ def main():
                     a.strategy,
                     r,
                     a.mode,
+                    reference=load(
+                        a.reference, reference_symbol(a.symbol), require_symbol=True
+                    )
+                    if a.reference
+                    else None,
                     options=json.loads(a.research.read_text()) if a.research else None,
                 )
             )

@@ -1,0 +1,191 @@
+{
+  "symbol": "MNQ",
+  "holdout": "2024-09-12",
+  "windows": {
+    "selection60": {
+      "from": "2024-05-02",
+      "to": "2024-07-30",
+      "variants": {
+        "v23": {
+          "trades": 6,
+          "net": -879.0,
+          "win_pct": 16.67,
+          "payoff": 0.009,
+          "max_drawdown": 879.0,
+          "rejected": 151
+        },
+        "v24": {
+          "trades": 7,
+          "net": -751.5,
+          "win_pct": 14.29,
+          "payoff": 1.76,
+          "max_drawdown": 751.5,
+          "rejected": 50
+        },
+        "no_be": {
+          "trades": 7,
+          "net": -751.5,
+          "win_pct": 14.29,
+          "payoff": 1.76,
+          "max_drawdown": 751.5,
+          "rejected": 50
+        },
+        "early": {
+          "trades": 15,
+          "net": 897.0,
+          "win_pct": 46.67,
+          "payoff": 1.821,
+          "max_drawdown": 585.0,
+          "rejected": 55
+        },
+        "no_confirmation": {
+          "trades": 9,
+          "net": -912.0,
+          "win_pct": 11.11,
+          "payoff": 2.039,
+          "max_drawdown": 912.0,
+          "rejected": 130
+        }
+      }
+    },
+    "validation30": {
+      "from": "2024-07-31",
+      "to": "2024-09-11",
+      "variants": {
+        "v23": {
+          "trades": 7,
+          "net": -633.0,
+          "win_pct": 14.29,
+          "payoff": 2.419,
+          "max_drawdown": 745.5,
+          "rejected": 67
+        },
+        "v24": {
+          "trades": 8,
+          "net": 57.0,
+          "win_pct": 37.5,
+          "payoff": 1.758,
+          "max_drawdown": 609.0,
+          "rejected": 20
+        },
+        "no_be": {
+          "trades": 8,
+          "net": 57.0,
+          "win_pct": 37.5,
+          "payoff": 1.758,
+          "max_drawdown": 609.0,
+          "rejected": 20
+        },
+        "early": {
+          "trades": 5,
+          "net": -237.0,
+          "win_pct": 20.0,
+          "payoff": 2.686,
+          "max_drawdown": 706.5,
+          "rejected": 35
+        },
+        "no_confirmation": {
+          "trades": 7,
+          "net": -633.0,
+          "win_pct": 14.29,
+          "payoff": 2.419,
+          "max_drawdown": 745.5,
+          "rejected": 64
+        }
+      }
+    },
+    "60": {
+      "from": "2024-06-14",
+      "to": "2024-09-11",
+      "variants": {
+        "v23": {
+          "trades": 4,
+          "net": -985.5,
+          "win_pct": 0.0,
+          "payoff": null,
+          "max_drawdown": 985.5,
+          "rejected": 171
+        },
+        "v24": {
+          "trades": 15,
+          "net": 234.0,
+          "win_pct": 40.0,
+          "payoff": 1.662,
+          "max_drawdown": 609.0,
+          "rejected": 43
+        },
+        "no_be": {
+          "trades": 15,
+          "net": 234.0,
+          "win_pct": 40.0,
+          "payoff": 1.662,
+          "max_drawdown": 609.0,
+          "rejected": 43
+        },
+        "early": {
+          "trades": 14,
+          "net": 471.0,
+          "win_pct": 42.86,
+          "payoff": 1.7,
+          "max_drawdown": 706.5,
+          "rejected": 67
+        },
+        "no_confirmation": {
+          "trades": 8,
+          "net": -754.5,
+          "win_pct": 12.5,
+          "payoff": 2.925,
+          "max_drawdown": 828.0,
+          "rejected": 155
+        }
+      }
+    },
+    "90": {
+      "from": "2024-05-02",
+      "to": "2024-09-11",
+      "variants": {
+        "v23": {
+          "trades": 6,
+          "net": -879.0,
+          "win_pct": 16.67,
+          "payoff": 0.009,
+          "max_drawdown": 879.0,
+          "rejected": 247
+        },
+        "v24": {
+          "trades": 7,
+          "net": -751.5,
+          "win_pct": 14.29,
+          "payoff": 1.76,
+          "max_drawdown": 751.5,
+          "rejected": 84
+        },
+        "no_be": {
+          "trades": 7,
+          "net": -751.5,
+          "win_pct": 14.29,
+          "payoff": 1.76,
+          "max_drawdown": 751.5,
+          "rejected": 84
+        },
+        "early": {
+          "trades": 20,
+          "net": 660.0,
+          "win_pct": 40.0,
+          "payoff": 1.943,
+          "max_drawdown": 706.5,
+          "rejected": 90
+        },
+        "no_confirmation": {
+          "trades": 9,
+          "net": -912.0,
+          "win_pct": 11.11,
+          "payoff": 2.039,
+          "max_drawdown": 912.0,
+          "rejected": 223
+        }
+      }
+    }
+  },
+  "selected": "early"
+}
