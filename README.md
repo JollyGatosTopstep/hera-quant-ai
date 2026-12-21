@@ -145,3 +145,15 @@ Only use authorized 1-minute OHLCV snapshots. This does not collect TopstepX pag
 4. Polling is best effort every 10 seconds. Stale data or gaps pause writes. Chrome may suspend background tabs. Check timestamps. Stop sync only stops file output. Create a STOP file in the repository root for the worker kill switch. Close the worker console to terminate it. Keep data and SQLite files private. To reconnect use a fresh empty output file after archiving previous data.
 
 Run node test_bridge.cjs with an optional path to an authorized continuous historical MNQ JSONL with at least three consecutive final minutes.
+
+### Hera 4.0 research preview
+
+Use the annual development-only files prepared per studies/ASTRA.md with requirements-web.txt installed. Run
+`python desk4.py /tmp/astra2023.csv /tmp/astra2024.csv /tmp/astra2025.csv`.
+Open reports4/index.html locally. reports4/lab.sqlite appends trials including failed runs, hourly states, signals, rejections and fills. STOP aborts replay. This command never touches the daily worker.
+
+Each of five independent MNQ accounts takes at most one trade per NY date. London and NY boxes start 01:12 and 08:12 ET and require 60 consecutive minutes. After a one-sided sweep use the latest extreme to anchor a 2x structure projection. CISD uses the open of the nearest directional run. MSS and CHoCH freeze the most recent strict confirmed pivot (radius 3 or 1) at the extreme. Only consider a closed bar beyond the level from 03:00 or 09:30. A prior crossing can still qualify. Use first signal per window, next open before 04:00 or 10:00. Dual sweep cancels remaining setups. Flatten by 08:00 or 16:00. Bracket clamps the sweep stop and projected target to MNQ defaults. Reserve the full $300 planned risk even with tighter stops. Costs, trailing rules and end-of-day peak per hera.py. Gaps during positions abort the trial.
+
+C1 requires directional valid score >=70. The separate Mood variant requires two completed hours confirming RANGING and no latest severe state. Experimental thresholds in basis points per minute use sum <= -100 for FREE FALL, population SD >=8 for NERVOUS, absolute sum above 25% of total absolute moves for CALM, otherwise RANGING. Reset at NY midnight. These are research assumptions.
+
+First 450-day replay reused 150 development dates per year. Continuous results in USD for CISD, MSS, CHoCH, CISD+C1, CISD+Mood were -783, -718.50, -736.50, +214.50 and -726 respectively. All lost sufficient drawdown headroom to prevent further fills by April 2023. Post hoc sensitivity check with fresh accounts every 50 dates yielded 0, 1, 1, 4 and 0 positive blocks out of nine. Neither a walk-forward optimization nor an independent validation. No deployment approval.
