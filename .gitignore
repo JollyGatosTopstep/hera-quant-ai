@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+*.sqlite*
+STOP
+/data/
+*.jsonl
+*.csv
+
+node_modules/
+
+.state/
+.feed/
+
+/Hera-MNQ.jsonl
+/local-paper.sqlite*

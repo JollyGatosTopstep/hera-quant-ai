@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "lightweight-charts": "^5.4.0",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild web/app.tsx --bundle --minify --outfile=dist/app.js && cp web/index.html dist/"
+  }
+}

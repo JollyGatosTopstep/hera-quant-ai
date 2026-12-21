@@ -1,0 +1,12 @@
+{
+  "wait_open": true,
+  "min_points": 0,
+  "max_points": 0,
+  "midpoint": false,
+  "sweep_ticks": 2,
+  "confirmation": "any",
+  "confirm_bars": 3,
+  "min_rr": 1,
+  "breakeven_r": 1,
+  "smt": false
+}

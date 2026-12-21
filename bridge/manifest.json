@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Hera Local Bridge • Paper",
+  "version": "3.0.0",
+  "action": { "default_title": "打开 Hera" },
+  "background": { "service_worker": "launch.js" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  }
+}

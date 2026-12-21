@@ -1,0 +1,142 @@
+//@version=6
+indicator("Hera B 2.4 | Sweep + confirmation", overlay=true, max_boxes_count=200, max_lines_count=300, max_labels_count=300)
+waitOpen = input.bool(true, "Start at 09:30 NY")
+smt = input.bool(true, "Require Pepperstone US500")
+minPts = input.float(0, "Min box points", minval=0)
+maxPts = input.float(0, "Max box points (0 off)", minval=0)
+midGate = input.bool(false, "Use midpoint filter")
+depth = input.int(2, "Sweep ticks", minval=1) * syminfo.mintick
+window = input.int(3, "Confirmation bars", minval=1)
+mode = input.string("Any", "Confirmation", options=["Any", "MSS", "IFVG", "FVG", "Off"])
+minR = input.float(1, "Minimum illustrative R", minval=0)
+[ph, pl, pt] = request.security("PEPPERSTONE:US500", "1", [high, low, time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off)
+bool chartOK = str.upper(syminfo.tickerid) == "BLACKBULL:NAS100" and timeframe.period == "1"
+bool paired = chartOK and (not smt or (not na(pt) and pt == time and not na(ph) and not na(pl)))
+int n = hour(time,"America/New_York")*60+minute(time,"America/New_York")
+int start = waitOpen ? 570 : 552
+var float hi = na
+var float lo = na
+var float rh = na
+var float rl = na
+var int count = 0
+var bool up = false
+var bool down = false
+var int pending = 0
+var int candidate = 0
+var int expiry = 0
+var bool used = false
+var int gap = 0
+var float limitGap = na
+var int trend = 0
+var float rr = na
+var string phase = "Waiting"
+var table panel = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 20))
+bool buy = false
+bool sell = false
+float lastHigh = ta.highest(high[1], 20)
+float lastLow = ta.lowest(low[1], 20)
+int direction = close > lastHigh ? 1 : close < lastLow ? -1 : 0
+int fvg = low > high[2] ? 1 : high < low[2] ? -1 : 0
+if barstate.isconfirmed
+    if n == 492 or na(time[1]) or time-time[1] != 60000 or (not paired and n>=492 and n<600)
+        count := 0
+        up := false
+        down := false
+        pending := 0
+        candidate := 0
+        used := false
+        trend := 0
+        gap := 0
+        rr := na
+        phase := "Waiting"
+    int mss = direction != 0 and trend == -direction ? direction : 0
+    if direction != 0
+        trend := direction
+    int inv = gap != 0 and gap*(close-limitGap)<0 ? -gap : 0
+    if inv != 0
+        gap := 0
+    if fvg != 0
+        gap := fvg
+        limitGap := fvg == 1 ? high[2] : low[2]
+    if paired and n>=492 and n<552 and count==n-492
+        hi := count==0 ? high : math.max(hi,high)
+        lo := count==0 ? low : math.min(lo,low)
+        rh := count==0 ? ph : math.max(rh,ph)
+        rl := count==0 ? pl : math.min(rl,pl)
+        count += 1
+        phase := "Building"
+        if count==60
+            box.new(bar_index-59,hi,bar_index,lo,border_color=color.new(color.aqua,40),bgcolor=color.new(color.teal,85))
+            phase := "Await sweep"
+    bool valid = hi>lo and hi-lo>=minPts and (maxPts==0 or hi-lo<=maxPts)
+    if count==60 and not valid
+        phase := "Size blocked"
+    if paired and count==60 and valid and n>=start and n<599 and not used
+        up := up or ph>rh
+        down := down or pl<rl
+        if high>hi or low<lo
+            candidate := 0
+            if high>hi and low<lo
+                pending := 0
+                phase := "Dual sweep"
+            else
+                int side = high>hi ? -1 : 1
+                if pending != side
+                    pending := 0
+                if math.max(high-hi,lo-low)>=depth
+                    pending := side
+                    bool diverges = smt and (side==1 ? not down : not up)
+                    phase := diverges ? "SMT sweep" : "Sweep"
+                    float level = side==1 ? lo : hi
+                    float tip = side==1 ? low : high
+                    line.new(bar_index-(n-551),level,bar_index,tip,color=diverges ? color.aqua : color.gray,style=line.style_dashed)
+                    label.new(bar_index,tip,diverges ? "SMT" : "SW",style=side==1 ? label.style_label_up : label.style_label_down,textcolor=color.white,color=color.new(color.blue,45),size=size.tiny)
+        if close<=lo or close>=hi
+            candidate := 0
+        else if pending!=0
+            candidate := pending
+            pending := 0
+            expiry := n+window-1
+            phase := "Confirm"
+        if n>expiry
+            candidate := 0
+        if candidate!=0
+            bool refOk = not smt or (rh>rl and (candidate==1 ? not down : not up))
+            bool confirm = mode=="Off" or (mode=="Any" and (mss==candidate or fvg==candidate or inv==candidate)) or (mode=="MSS" and mss==candidate) or (mode=="IFVG" and inv==candidate) or (mode=="FVG" and fvg==candidate)
+            bool zone = not midGate or candidate*(close-(hi+lo)/2)<0
+            float stop = candidate==1 ? lo-depth : hi+depth
+            float target = candidate==1 ? hi : lo
+            rr := math.abs(target-close)/math.abs(stop-close)
+            if not refOk
+                candidate := 0
+                phase := "SMT blocked"
+            else if confirm and zone and rr>=minR
+                buy := candidate==1
+                sell := candidate==-1
+                used := true
+                candidate := 0
+                phase := buy ? "BUY setup" : "SELL setup"
+                int rightBar = bar_index+math.min(15,960-n)
+                box.new(bar_index,math.max(close,stop),rightBar,math.min(close,stop),border_color=color.red,bgcolor=color.new(color.red,80))
+                box.new(bar_index,math.max(close,target),rightBar,math.min(close,target),border_color=color.teal,bgcolor=color.new(color.teal,80))
+    if n>=600 and not used
+        phase := "Window closed"
+bool ready = count==60 and n>=551 and n<960
+plot(ready ? hi : na,"High",color=color.red,style=plot.style_linebr)
+plot(ready ? lo : na,"Low",color=color.teal,style=plot.style_linebr)
+plot(ready ? (hi+lo)/2 : na,"Mid",color=color.yellow,style=plot.style_linebr)
+plotshape(buy,title="Long",style=shape.labelup,location=location.belowbar,text="BUY",textcolor=color.white,color=color.teal)
+plotshape(sell,title="Short",style=shape.labeldown,location=location.abovebar,text="SELL",textcolor=color.white,color=color.red)
+if barstate.islast
+    table.cell(panel,0,0,"HERA B",text_color=color.aqua)
+    table.cell(panel,1,0,"2.4 PAPER",text_color=color.white)
+    table.cell(panel,0,1,"Feed",text_color=color.white)
+    table.cell(panel,1,1,not chartOK ? "NAS100 1m!" : not paired ? "US500 missing" : smt ? "Paired" : "Solo",text_color=paired ? color.lime : color.orange)
+    table.cell(panel,0,2,"Box",text_color=color.white)
+    table.cell(panel,1,2,str.tostring(count)+"/60",text_color=color.white)
+    table.cell(panel,0,3,mode,text_color=color.white)
+    table.cell(panel,1,3,phase,text_color=color.aqua)
+    table.cell(panel,0,4,"Chart R",text_color=color.white)
+    table.cell(panel,1,4,na(rr) ? "-" : str.tostring(rr,"#.##"),text_color=color.white)
+alertcondition(buy,"Hera B24 long","NAS100 long setup only")
+alertcondition(sell,"Hera B24 short","NAS100 short setup only")

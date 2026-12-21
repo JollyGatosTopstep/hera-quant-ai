@@ -1,0 +1,10 @@
+{
+  "trade": 200,
+  "daily": 500,
+  "trailing": 1000,
+  "contracts": 1,
+  "trades": 5,
+  "stop_ticks": 12,
+  "slip_ticks": 2,
+  "fee": 5
+}

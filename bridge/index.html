@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Hera · Local Bridge</title>
+  <style>
+    body {
+      background: #091722;
+      color: #e4eff5;
+      font: 16px/1.7 system-ui;
+      margin: 7vh auto;
+      padding: 0 5%;
+      max-width: 880px;
+    }
+    small,
+    b {
+      color: #52dfca;
+      letter-spacing: 1px;
+    }
+    button,
+    select {
+      border: 1px solid #385365;
+      border-radius: 9px;
+      background: #163244;
+      color: white;
+      padding: 12px;
+      margin: 4px;
+      font: inherit;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:first-of-type {
+      background: #62e3c9;
+      color: #082531;
+    }
+    button:disabled {
+      opacity: 0.45;
+    }
+    section {
+      padding: 20px;
+      background: #102432;
+      border-radius: 16px;
+      margin: 18px 0;
+    }
+    pre {
+      white-space: pre-wrap;
+      line-height: 2;
+    }
+    p {
+      color: #aec5d4;
+    }
+    #stop {
+      color: #ffad97;
+    }
+  </style>
+  <small>HERA　/　03　 •　 LOCAL ONLY</small>
+  <h1>本地行情桥接</h1>
+  <p>只读授权行情文件 · 纽约时间 · 模拟专用</p>
+  <select id="symbol">
+    <option>MNQ</option>
+    <option>MES</option></select
+  ><button id="pick">选择 1 分钟 CSV / JSONL</button
+  ><button id="stop">停止同步</button>
+  <section>
+    <b id="state">等待文件</b>
+    <pre id="report">选择包含完整分钟 K 线的文件。历史数据仅供查看。</pre>
+  </section>
+  <button id="write" disabled>连接 MNQ 模拟输入文件</button
+  ><button id="download" disabled>导出已收盘 JSONL</button>
+  <p>
+    每 10 秒检查一次。仅当 MNQ
+    数据连续且新鲜时才写入你指定的新文件。保持本页打开。停止同步不会平仓。交易引擎需另行启动。
+  </p>
+  <p>
+    必需列　timestamp, symbol, open, high, low, close, volume<br />时间为每分钟开始时间，须包含
+    UTC 偏移。成交记录无法替代 K 线。
+  </p>
+  <script src="feed.js"></script>
+  <script src="ui.js"></script>
+</html>

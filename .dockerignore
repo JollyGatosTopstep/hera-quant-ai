@@ -1,0 +1,16 @@
+*
+!hera.py
+!rules.json
+!requirements.txt
+!Dockerfile
+!Dockerfile.web
+!requirements-web.txt
+!dashboard.py
+!package*.json
+!tsconfig.json
+!web/
+!web/**
+
+web/__pycache__/
+
+!daily.py
