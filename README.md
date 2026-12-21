@@ -134,3 +134,14 @@ Container state and STOP live in /state. CI checks both test suites and containe
 ### Reference review
 
 Reviewed [Grok-Bot-Trader at 09f091c](https://github.com/roan-maverick/Grok-Bot-Trader/tree/09f091c) before implementation. Its chief coordinates six agents through shared state. Its optional Alpaca paper adapter reads credentials and sends authenticated HTTP requests. That path adds credential handling and network trust requirements. MIT permits reuse with copyright and license notices. V2 independently implements the role pattern and imports no reference code, routines or dependencies. This was a source review, not a security audit.
+
+### Hera 3.0 Local Bridge preview (Windows + Chrome)
+
+Only use authorized 1-minute OHLCV snapshots. This does not collect TopstepX pages, account data, cookies or orders. No API subscription is required for file processing. A permitted external source must supply and update the file. Trade history exports do not contain the required bars.
+
+1. Extract the full repository. In Chrome open chrome://extensions, enable developer mode and load unpacked from the bridge directory. Click Hera. Alternatively with Python 3.12 installed run Start-Bridge.cmd and open http://127.0.0.1:38491/ in Chrome. Keep the bridge directory free of private files.
+2. Pick MNQ or MES and choose a UTF-8 simple unquoted CSV or JSON Lines snapshot up to 25 MB. Required fields are timestamp,symbol,open,high,low,close,volume. Use ISO minute start times with UTC offset, increasing times, literal root symbols and quarter-point prices. Use a single contract per file. Do not relabel CFDs. Use only finalized data. The open minute is omitted. London and NY boxes use New York time. MES is view/export only.
+3. For NY MNQ forward paper simulation choose a dedicated continuous snapshot starting at or before 08:12 ET that day. Keep Chrome active, system clock synchronized and the PC awake. Choose a new empty Hera-MNQ.jsonl at repository root as output. Never choose a personal document. After the first write run Start-Paper.cmd with Python 3.12 and the Windows py launcher installed. It installs dependencies and runs daily.py with a separate local-paper.sqlite. Only run one worker. The existing NY MorningRange rules apply. London is display only. No V2.9 CISD execution here.
+4. Polling is best effort every 10 seconds. Stale data or gaps pause writes. Chrome may suspend background tabs. Check timestamps. Stop sync only stops file output. Create a STOP file in the repository root for the worker kill switch. Close the worker console to terminate it. Keep data and SQLite files private. To reconnect use a fresh empty output file after archiving previous data.
+
+Run node test_bridge.cjs with an optional path to an authorized continuous historical MNQ JSONL with at least three consecutive final minutes.
