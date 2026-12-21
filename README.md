@@ -145,3 +145,27 @@ Only use authorized 1-minute OHLCV snapshots. This does not collect TopstepX pag
 4. Polling is best effort every 10 seconds. Stale data or gaps pause writes. Chrome may suspend background tabs. Check timestamps. Stop sync only stops file output. Create a STOP file in the repository root for the worker kill switch. Close the worker console to terminate it. Keep data and SQLite files private. To reconnect use a fresh empty output file after archiving previous data.
 
 Run node test_bridge.cjs with an optional path to an authorized continuous historical MNQ JSONL with at least three consecutive final minutes.
+
+### Hera 4.0 research preview
+
+Use the annual development-only files prepared per studies/ASTRA.md with requirements-web.txt installed. Run
+`python desk4.py /tmp/astra2023.csv /tmp/astra2024.csv /tmp/astra2025.csv`.
+Open reports4/index.html locally. reports4/lab.sqlite appends trials including failed runs, hourly states, signals, rejections and fills. STOP aborts replay. This command never touches the daily worker.
+
+Each of five independent MNQ accounts takes at most one trade per NY date. London and NY boxes start 01:12 and 08:12 ET and require 60 consecutive minutes. After a one-sided sweep use the latest extreme to anchor a 2x structure projection. CISD uses the open of the nearest directional run. MSS and CHoCH freeze the most recent strict confirmed pivot (radius 3 or 1) at the extreme. Only consider a closed bar beyond the level from 03:00 or 09:30. A prior crossing can still qualify. Use first signal per window, next open before 04:00 or 10:00. Dual sweep cancels remaining setups. Flatten by 08:00 or 16:00. Bracket clamps the sweep stop and projected target to MNQ defaults. Reserve the full $300 planned risk even with tighter stops. Costs, trailing rules and end-of-day peak per hera.py. Gaps during positions abort the trial.
+
+C1 requires directional valid score >=70. The separate Mood variant requires two completed hours confirming RANGING and no latest severe state. Experimental thresholds in basis points per minute use sum <= -100 for FREE FALL, population SD >=8 for NERVOUS, absolute sum above 25% of total absolute moves for CALM, otherwise RANGING. Reset at NY midnight. These are research assumptions.
+
+First 450-day replay reused 150 development dates per year. Continuous results in USD for CISD, MSS, CHoCH, CISD+C1, CISD+Mood were -783, -718.50, -736.50, +214.50 and -726 respectively. All lost sufficient drawdown headroom to prevent further fills by April 2023. Post hoc sensitivity check with fresh accounts every 50 dates yielded 0, 1, 1, 4 and 0 positive blocks out of nine. Neither a walk-forward optimization nor an independent validation. No deployment approval.
+
+### Hera 4.1 walk-forward diagnostics
+
+Run `python lab41.py /tmp/astra2023.csv /tmp/astra2024.csv /tmp/astra2025.csv` with the same prepared development files. Outputs reports4/lab41.sqlite (candidate simulations, independent account fills, rejected counts and fold selections) and reports4/lab41.html. STOP aborts a run. No model automatically enters the daily worker.
+
+London and NY are separate alternatives. Each uses the first signal per day for CISD, CISD+C1, MSS, Break or Retest. Break requires two post-open closes outside the box with the second through the prior extreme. Retest requires a later directional bar reaching within 15% of box width and closing outside. A close back inside cancels the setup. Dual sweep cancels new signals. Entry is next open, still outside for continuation. Target is twice stop distance for continuation, original structure projection for reversals. Stop options are 25 MNQ points, sweep extreme (signal wick for continuation), or 1.5 times the arithmetic mean of 14 closed true ranges rounded up to tick. Test 1/2/3 contracts. Reject planned risk above $300 including costs. Unlike 4.0 reserve actual planned risk for drawdown checks. Gap losses can exceed the plan.
+
+Each 100-day training slice ranks eligible configurations by net / (300 + realized maximum drawdown). Require positive net, 15+ trades and no drawdown blocks. Freeze one selection or abstain for the next 50 sessions. Show both independent fold resets and a continuous test account. Already seen annual development slices have gaps between years. Never use for promotion or as independent holdout evidence.
+
+Optional `--mes PATH` accepts authorized MES 1m root CSV/JSONL per hera.load. Supply roll-aligned contracts yourself. Require exact timestamps from box start through signal. Reversals require MES not to sweep the corresponding edge, continuations require the same one-sided sweep. No MES feed was available for the reported study. No CFD substitution.
+
+Research log: 450 reused days, 90 trials. First run and subsequent next-open recheck both returned -753 USD continuous, $995 drawdown, 19 fills, 162 drawdown rejections. No back-inside next opens occurred. One of seven independent folds positive. No approved strategy.
