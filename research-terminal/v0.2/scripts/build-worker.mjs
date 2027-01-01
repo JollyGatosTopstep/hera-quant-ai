@@ -1,0 +1,13 @@
+import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
+import {resolve} from 'node:path';
+const root=resolve(new URL('..',import.meta.url).pathname);
+const assets={};
+for(const [file,type] of [['index.html','text/html; charset=utf-8'],['style.css','text/css; charset=utf-8'],['engine.js','application/javascript; charset=utf-8'],['app.js','application/javascript; charset=utf-8'],['cloud.js','application/javascript; charset=utf-8']])assets['/'+file]={type,body:await readFile(resolve(root,'web',file),'utf8')};
+const engine=assets['/engine.js'].body;
+const handler=await readFile(resolve(root,'worker/index.js'),'utf8');
+await rm(resolve(root,'dist'),{recursive:true,force:true});
+await mkdir(resolve(root,'dist/server'),{recursive:true});
+await mkdir(resolve(root,'dist/.openai'),{recursive:true});
+await writeFile(resolve(root,'dist/server/index.js'),engine+'\nconst ASSETS='+JSON.stringify(assets)+';\n'+handler);
+await writeFile(resolve(root,'dist/.openai/hosting.json'),await readFile(resolve(root,'.openai/hosting.json')));
+console.log('Built deterministic Worker ESM; source assets embedded.');
