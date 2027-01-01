@@ -1,0 +1,1 @@
+{"name":"hera-research-terminal","version":"0.2.0","private":true,"scripts":{"dev":"node scripts/dev-preview.mjs","build":"node scripts/build-worker.mjs","test":"node tests/engine.test.js && node scripts/build-worker.mjs && node tests/worker.test.mjs"}}
