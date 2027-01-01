@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hera Quant AI · Research Terminal</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand"><div class="mark">H<span>↗</span></div><div><strong>HERA<span class="accent">.</span> QUANT</strong><small>AI RESEARCH TERMINAL</small></div></div>
+  <div class="nav-label">工作台</div>
+  <nav aria-label="主菜单">
+    <button class="nav active" data-page="overview"><span>▦</span> 总览 <small>Overview</small></button>
+    <button class="nav" data-page="market"><span>⌁</span> 行情回放 <small>Market</small></button>
+    <button class="nav" data-page="strategies"><span>◇</span> 策略研究 <small>Models</small></button>
+    <button class="nav" data-page="backtest"><span>▥</span> 回测审计 <small>Audit</small></button>
+    <button class="nav" data-page="data"><span>▤</span> 数据中心 <small>Data</small></button>
+  </nav>
+  <div class="nav-label">研究工具</div>
+  <nav><button class="nav" data-page="risk"><span>⊙</span> 风控设置 <small>Risk</small></button><button class="nav" data-page="assistant"><span>✦</span> 研究助手 <small>Review</small></button></nav>
+  <div class="side-bottom"><div class="status-dot"></div><div><strong>研究模式</strong><small>无实盘订单权限</small></div></div>
+</aside>
+<main>
+<header class="top"><div><div class="crumb">HERA QUANT AI <span>/</span> <span id="crumb">工作台</span></div><h1 id="pageTitle">交易研究总览</h1></div><div class="top-actions"><div class="clock"><span>NEW YORK · ET</span><strong id="clock">--:--:--</strong></div><button id="importTop" class="button primary">＋ 导入数据</button></div></header>
+<div class="banner" id="banner"><span class="pill">DEMO</span><span>当前为合成演示数据；不是实时行情或实际收益。</span><button id="exitDemo">清空演示</button></div>
+<section id="content"></section>
+<footer><span>Hera Quant AI Research · v0.1.0</span><span>研究用途 · 不构成投资建议 · 不发送真实订单</span></footer>
+</main>
+</div>
+<input type="file" id="fileInput" accept=".csv,.json" multiple hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="engine.js"></script><script src="app.js"></script>
+</body></html>
